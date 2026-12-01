@@ -13,29 +13,29 @@
 **A self-contained learning environment for advanced C.** (formerly
 known as *clings*)
 
-Inspired by [rustlings](https://github.com/rust-lang/rustlings): fix
-broken C code, learn by doing. The goal is not to teach every corner
-of C, but the C that appears in production systems.
+cmetal follows the model of
+[rustlings](https://github.com/rust-lang/rustlings): you learn by
+fixing broken C code. The goal is not to teach every corner of C, but
+the C that appears in production systems.
 
-Each exercise is a `.c` file with a real bug or a `TODO`. Open it, fix
-it, and save: cmetal recompiles, runs the tests and sanitizers where
-the exercise calls for them, and tells you in seconds whether you got
-it right.
+Each exercise is a `.c` file with a defect. You open it, fix it and
+save it. cmetal compiles it again, runs the tests and the sanitizers
+where the exercise has them, and reports the result.
 
-Two tiers, 62 exercises across 20 topics. The foundations teach
-advanced C: pointers, memory, undefined behavior, strings, structs,
-function pointers, const, error handling, bitwise. The implementation
-track applies it to interpreters, compilers and binary formats:
-encodings, tagged unions, hash tables, arenas, a mark-sweep GC, NaN
-boxing, bytecode.
+cmetal has 62 exercises across 20 topics, in two parts. The
+foundations cover pointers, memory, undefined behavior, strings,
+structs, function pointers, const, error handling and bitwise
+operations. The implementation track applies them to the C of
+interpreters, compilers and binary formats: encodings, tagged unions,
+hash tables, arenas, a mark-and-sweep garbage collector, NaN boxing
+and bytecode.
 
-The CLI is written in Rust; the exercises are pure C11. cmetal
-supports Linux and macOS. On Windows, use WSL: native toolchains lack
-the sanitizers the exercises rely on.
+The CLI is written in Rust, and the exercises are C11. cmetal
+supports Linux and macOS. On Windows, use WSL: the native toolchains
+do not have the sanitizers that the exercises need.
 
-📖 **[Documentation](https://cdelmonte-zg.github.io/cmetal/)** -- install
-options, the watch-mode loop, the full curriculum, and how verification
-works.
+📖 **[Documentation](https://cdelmonte-zg.github.io/cmetal/)**: how to
+install, watch mode, the curriculum, and how verification works.
 
 ## Quick start
 
@@ -50,15 +50,16 @@ cd my-cmetal-course
 cmetal
 ```
 
-The binary embeds the curriculum -- no clone needed. Work on the files
-under `my_exercises/`, save, read the result; press `h` for progressive
-hints. When an exercise passes, the official solution is revealed in
-`my_solutions/` so you can compare it with yours. cmetal compiles with
-gcc by default; run `cmetal --compiler clang` to use clang instead.
+The binary contains the curriculum, so you do not need a clone. Edit
+the files under `my_exercises/`, save them and read the result. Press
+`h` for a hint. When an exercise passes, cmetal writes the official
+solution to `my_solutions/`, and you can compare it with yours. cmetal
+compiles with gcc by default. Run `cmetal --compiler clang` to use
+clang.
 
-The other install routes (prebuilt binaries, build from source), plus
-upgrade and uninstall, are covered in
-[Install](https://cdelmonte-zg.github.io/cmetal/getting-started/install.html).
+[Install](https://cdelmonte-zg.github.io/cmetal/getting-started/install.html)
+describes the other ways to install (prebuilt binaries, build from
+source), and how to upgrade and uninstall.
 
 ## Screenshots
 
@@ -66,7 +67,7 @@ upgrade and uninstall, are covered in
 
 ![Exercise in progress](assets/cmetal-2.svg)
 
-*Edit a `.c` file -- save -- cmetal recompiles -- read the hint -- fix -- green.*
+*You edit a `.c` file and save it. cmetal compiles it again and shows the result.*
 
 ## Questions and feedback
 
@@ -77,12 +78,12 @@ Bugs in the CLI or in an exercise go in
 
 ## Contributing
 
-An exercise is a broken `.c` file, its solution, and hints in
-`info.toml`. One invariant governs them -- every exercise fails as
-shipped, every solution passes -- enforced by
-`scripts/check_exercises.py` and CI. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the walkthrough and
-[VISION.md](VISION.md) for where the project is headed.
+An exercise is a `.c` file with a defect, its tests, its solution, and
+hints in `info.toml`. Every exercise must fail as shipped, and every
+solution must pass. `scripts/check_exercises.py` and CI check this
+rule. [CONTRIBUTING.md](CONTRIBUTING.md) describes how to add an
+exercise, and [VISION.md](VISION.md) describes the plans of the
+project.
 
 ## License
 

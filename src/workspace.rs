@@ -8,7 +8,7 @@
 //! the curriculum machinery rather than users of it.
 
 use crate::compiler::CompilerKind;
-use crate::exercise::Exercise;
+use crate::exercise::{holds_tests, legacy_marker, Exercise};
 use crate::info_file::{ExerciseInfo, InfoFile};
 use crate::term::{self, write_stdout};
 use anyhow::{Context, Result};
@@ -292,6 +292,13 @@ pub fn update(base_dir: &Path) -> Result<()> {
     let staged_info = InfoFile::parse(&staging.join("info.toml"))?;
     let mut new_exercises = Vec::new();
     let mut kept = Vec::new();
+    // Kept copies that were written against the tests inside the old
+    // pristine exercise: the engine goes on checking them with the
+    // tests they carry (see Exercise::test_plan).
+    let mut kept_legacy = Vec::new();
+    // Exercises whose text is unchanged but whose shipped tests are
+    // not: nothing to reconcile, but worth telling the learner.
+    let mut tests_changed = Vec::new();
     let mut pending_refresh: Vec<(PathBuf, Vec<u8>, String)> = Vec::new();
     for ei in &staged_info.exercises {
         let rel = Path::new("exercises").join(ei.rel_path());
@@ -303,19 +310,41 @@ pub fn update(base_dir: &Path) -> Result<()> {
         }
         let new_bytes = std::fs::read(&staged)?;
         let old_bytes = std::fs::read(&old_pristine)?;
-        if new_bytes == old_bytes {
-            continue; // unchanged upstream
-        }
         let my_copy = base_dir.join("my_exercises").join(ei.rel_path());
+        if new_bytes == old_bytes {
+            // Unchanged upstream. Its tests can still have changed.
+            let test_rel = Path::new("exercises").join(ei.test_rel_path());
+            let new_tests = std::fs::read(staging.join(&test_rel)).ok();
+            let old_tests = std::fs::read(base_dir.join(&test_rel)).ok();
+            if new_tests != old_tests && my_copy.exists() {
+                tests_changed.push(ei.name.clone());
+            }
+            continue;
+        }
         if !my_copy.exists() {
             continue; // will be copied fresh on the next run
         }
         if std::fs::read(&my_copy)? == old_bytes {
             // Never touched by the learner: refresh after the swap.
             pending_refresh.push((my_copy, new_bytes, ei.name.clone()));
+        } else if holds_tests(&old_pristine) && holds_tests(&my_copy) {
+            kept_legacy.push(ei.name.clone());
         } else {
             kept.push(ei.name.clone());
         }
+    }
+
+    // 3b. Record the legacy copies BEFORE the swap. After the swap the
+    //     old pristine files are gone, and nothing could tell a legacy
+    //     copy from an ordinary one: an update interrupted between the
+    //     swap and this step would leave those copies to the new tests.
+    //     A marker written for an update that then fails is harmless:
+    //     the engine reads it only when the curriculum ships a test
+    //     file, and the retry writes it again.
+    for name in &kept_legacy {
+        let marker = legacy_marker(base_dir, name);
+        std::fs::create_dir_all(marker.parent().expect("the marker has a parent"))?;
+        std::fs::write(&marker, "")?;
     }
 
     // 4. Swap the pristine curriculum (staged, rolled back on failure).
@@ -363,7 +392,29 @@ pub fn update(base_dir: &Path) -> Result<()> {
              `cmetal reset {name}`."
         ))?;
     }
-    if new_exercises.is_empty() && refreshed.is_empty() && kept.is_empty() {
+    for name in &kept_legacy {
+        term::print_warning(&format!(
+            "{name} changed upstream but you have edits: your copy is kept. \
+             It carries the tests of the earlier version, and cmetal goes on \
+             checking it with those. `cmetal diff {name}` shows the \
+             differences. `cmetal reset {name}` takes the new exercise and \
+             its new tests, and discards your edits."
+        ))?;
+    }
+    if !tests_changed.is_empty() {
+        term::print_info(&format!(
+            "The tests of {} exercise(s) changed: {}. A working copy that \
+             passed before can fail now.",
+            tests_changed.len(),
+            tests_changed.join(", ")
+        ))?;
+    }
+    if new_exercises.is_empty()
+        && refreshed.is_empty()
+        && kept.is_empty()
+        && kept_legacy.is_empty()
+        && tests_changed.is_empty()
+    {
         term::print_info("Curriculum files updated; no working-copy changes to reconcile.")?;
     }
     write_stdout("\n")?;
@@ -468,6 +519,13 @@ pub fn restore_exercise(base_dir: &Path, ei: &ExerciseInfo) -> Result<()> {
         std::fs::create_dir_all(dst.parent().unwrap())?;
         std::fs::copy(&src, &dst)
             .with_context(|| format!("Failed to restore {}", rel.display()))?;
+        // The copy is the current exercise again: it is no longer
+        // checked with the tests of an earlier version.
+        let marker = legacy_marker(base_dir, &ei.name);
+        if marker.exists() {
+            std::fs::remove_file(&marker)
+                .with_context(|| format!("Failed to remove {}", marker.display()))?;
+        }
     }
     Ok(())
 }

@@ -52,16 +52,17 @@ test = true
 sanitizers = true
 hints = [
   """
-When you pass an array to a function in C, it "decays" to a pointer.
-sizeof() on a pointer gives you the pointer size, not the array size.
+array_sum computes the length with sizeof(arr). What is the
+type of arr inside the function?
 """,
   """
-You need to pass the array length as a separate parameter.
-Change the function signature to accept an int len parameter.
+An array passed to a function decays to a pointer, and sizeof
+gives the size of the pointer. Pass the length as a separate
+parameter: add an int len parameter to array_sum.
 """,
   """
-In the caller: sizeof(arr) / sizeof(arr[0]) gives you the array length.
-But only works where the array was declared, not inside the function!
+In the caller, sizeof(a) / sizeof(a[0]) is the length of the
+array a. This works only where the array is declared.
 """,
 ]
 
@@ -72,15 +73,17 @@ test = true
 sanitizers = true
 hints = [
   """
-There are TWO bugs in this code. Start with swap().
-What happens if you do *a = *b before saving the old *a?
+There are two bugs in this code. Start with swap.
+What is the value of *a when *b = *a runs?
 """,
   """
-swap() needs a temporary variable: int tmp = *a; *a = *b; *b = tmp;
+swap needs a temporary variable:
+  int tmp = *a; *a = *b; *b = tmp;
 """,
   """
-In reverse_array: arr + len points ONE PAST the end.
-The last element is at arr + len - 1.
+In reverse_array, arr + len points one past the last element.
+C allows that pointer, but not a read or a write through it.
+Move the right pointer back by one before each swap.
 """,
 ]
 
@@ -93,18 +96,18 @@ test = true
 sanitizers = true
 hints = [
   """
-Every malloc() must have a matching free().
-But be careful about the ORDER: what should you free first
-when you have nested allocations?
+The tests make an allocation of stringlist_new fail. What
+does the function do with a NULL result?
 """,
   """
-Each string was allocated by my_strdup(). You need to free
-each individual string before freeing the items array.
+In stringlist_new, return NULL if CMETAL_MALLOC returns NULL.
+If the second allocation fails, free list before you return.
 """,
   """
-In stringlist_free(), add a loop:
+my_strdup allocates each string, and the list owns the
+strings. In stringlist_free, free each string before the
+items array:
   for (int i = 0; i < list->count; i++) free(list->items[i]);
-BEFORE free(list->items) and free(list).
 """,
 ]
 
@@ -115,25 +118,21 @@ test = true
 sanitizers = true
 hints = [
   """
-Look at dynarray_create(). Are all fields of the struct initialized?
-What happens if count and capacity start with garbage values?
+Look at dynarray_create. Which fields of the DynArray does
+it set?
 """,
   """
-Initialize da->count = 0 and da->capacity = initial_cap after malloc.
+Set da->count to 0 and da->capacity to initial_cap.
 """,
   """
-In dynarray_push(), what happens if realloc() returns NULL?
-  da->items = realloc(da->items, ...)
-If realloc fails, you've lost the original pointer! Use a temp variable,
-and make failure part of the contract (the tests already call it):
-  int dynarray_push(DynArray *da, int value) {
-    ...
-    int *tmp = CMETAL_REALLOC(da->items, ...);
-    if (!tmp) return -1;   /* array untouched, caller informed */
-    da->items = tmp;
-    ...
-    return 0;
-  }
+In dynarray_push, this line loses the old pointer when the
+allocation fails:
+  da->items = CMETAL_REALLOC(da->items, ...);
+Use a temporary pointer and return -1 before you change da:
+  int *tmp = CMETAL_REALLOC(da->items, ...);
+  if (!tmp) return -1;
+  da->items = tmp;
+Return 0 at the end of the function.
 """,
 ]
 
@@ -144,22 +143,20 @@ test = true
 sanitizers = true
 hints = [
   """
-matrix_destroy() frees the data pointer array, but what about
-the individual row arrays? Each row was allocated separately.
+matrix_destroy frees the array of row pointers.
+What about the rows? Each row is a separate allocation.
 """,
   """
-Add a loop to free each row BEFORE freeing the row-pointer array.
-Note the demo and the tests call matrix_destroy(&m): the contract
-must become matrix_destroy(Matrix **m).
+Free each row before the array of row pointers.
+main and the tests call matrix_destroy(&m), so the parameter
+must be Matrix **m.
 """,
   """
-matrix_destroy takes Matrix ** precisely so it can null the CALLER's
-pointer — nulling fields inside a struct you are about to free helps
-nobody. End with:
+A Matrix * parameter is a copy of the caller's pointer. Only
+a Matrix ** lets the function set the caller's pointer to
+NULL. Return at once if m or *m is NULL. End with:
   free(*m);
   *m = NULL;
-After matrix_destroy(&m), m == NULL and a second call is a no-op —
-exactly what test_double_destroy_is_safe checks.
 """,
 ]
 
@@ -169,24 +166,24 @@ exactly what test_double_destroy_is_safe checks.
 name = "ub1"
 dir = "03_undefined_behavior"
 test = true
-# The demo adds INT_MAX + 1: any "fix" that still performs the overflowing
-# addition (however clever the post-hoc check) is caught by UBSan here.
+# main adds INT_MAX + 1. UBSan reports every fix that still performs the
+# addition and checks the result afterwards.
 sanitizers = true
 hints = [
   """
 Signed integer overflow is undefined behavior in C.
-The compiler can assume it NEVER happens.
+The compiler can assume that it does not happen.
 """,
   """
-You can't check for overflow AFTER it happens:
+A check after the addition is too late:
   *result = a + b;
-  if (*result < 0) ...  // UB already occurred!
-Check BEFORE the addition instead.
+  if (*result < 0) ...
+The overflow has already happened. Check before the addition.
 """,
   """
-For positive overflow: if (b > 0 && a > INT_MAX - b) return -1;
-For negative overflow: if (b < 0 && a < INT_MIN - b) return -1;
-Only compute *result = a + b after both checks pass.
+If b > 0, a + b overflows when a > INT_MAX - b.
+If b < 0, a + b overflows when a < INT_MIN - b.
+Compute *result = a + b only after both checks.
 """,
 ]
 
@@ -197,22 +194,18 @@ test = true
 sanitizers = false
 hints = [
   """
-In C11, a side effect on a scalar object that is unsequenced relative
-to another side effect on it — or to a read of its value — is undefined
-behavior (C11 6.5p2). gcc and clang spot these patterns with -Wall;
--Werror makes the build fail.
+The compiler names the variable. In each expression, how many
+times is i used? Is i changed?
 """,
   """
-In arr[i++] = start + i: is the i on the right the old value or the
-incremented one? Neither is guaranteed — the increment and the read are
-unsequenced, so the whole expression is UB.
-Give the increment its own statement.
+In arr[i++] = start + i, the increment of i and the read of i
+are unsequenced. C does not say which value start + i reads.
+The behavior is undefined (C11 6.5p2).
 """,
   """
-A for loop does exactly what you need — every read of i is sequenced
-after the previous write:
+Give the increment its own statement. A for loop does that:
   for (int i = 0; i < n; i++) arr[i] = start + i;
-Same shape for copy_ints: dst[i] = src[i];
+In copy_ints the body of the loop is dst[i] = src[i];
 """,
 ]
 
@@ -223,20 +216,18 @@ test = true
 sanitizers = true
 hints = [
   """
-What type does a uint16_t * uint16_t multiplication happen in?
-Not uint16_t: anything narrower than int is promoted first. On the
-platforms cmetal supports, int is 32 bits and can hold every uint16_t
-value, so the promotion target is SIGNED int (C11 6.3.1.1).
+What type does uint16_t * uint16_t use for the multiplication?
+It is not uint16_t. C promotes operands narrower than int.
 """,
   """
-0xFFFF * 0xFFFF = 4294836225, but INT_MAX is 2147483647.
-The promoted multiplication overflows signed int — UB — even though
-every declared type is unsigned. That's what UBSan is reporting.
+With a 32-bit int, a uint16_t is promoted to int, which is a
+signed type (C11 6.3.1.1). 0xFFFF * 0xFFFF is 4294836225, and
+INT_MAX is 2147483647. The multiplication overflows an int.
 """,
   """
-Cast one operand before multiplying, so the conversions go to uint32_t:
+Cast one operand to uint32_t before the multiplication:
   return (uint32_t)x * x;
-And in dot_u16:
+In dot_u16:
   sum += (uint32_t)a[i] * b[i];
 """,
 ]
@@ -248,20 +239,21 @@ test = true
 sanitizers = true
 hints = [
   """
-buf lives on the stack and dies when make_greeting returns.
-The caller receives a pointer to storage that no longer exists —
-that's why the compiler refuses to build this (-Wreturn-local-addr).
+make_greeting returns buf. Where does buf live, and until
+when? Read what the compiler reports.
 """,
   """
-The storage must outlive the function: allocate it with malloc().
-A static buffer is NOT enough — every call would share the same bytes
-(see test_two_calls_are_independent). The caller already free()s.
+buf is a local array. It stops existing when make_greeting
+returns. The storage must outlive the function: allocate it
+with malloc. A static buffer is not enough, because every call
+would share it (see test_two_calls_are_independent).
 """,
   """
-snprintf(NULL, 0, ...) returns the formatted length without writing:
+snprintf(NULL, 0, ...) returns the length without writing:
   int needed = snprintf(NULL, 0, "Hello, %s!", name);
   char *buf = malloc((size_t)needed + 1);
-  if (buf) snprintf(buf, (size_t)needed + 1, "Hello, %s!", name);
+  if (buf)
+      snprintf(buf, (size_t)needed + 1, "Hello, %s!", name);
   return buf;
 """,
 ]
@@ -275,30 +267,30 @@ test = true
 sanitizers = false
 hints = [
   """
-The # operator in a macro "stringifies" its argument:
+The # operator turns a macro argument into a string literal:
   #define STR(x) #x
   STR(hello)  // becomes "hello"
 """,
   """
-The ## operator concatenates two tokens:
+The ## operator joins two tokens into one:
   #define CONCAT(a, b) a##b
   CONCAT(foo, bar)  // becomes foobar
 """,
   """
-For FORMAT_VAR, use STRINGIFY to get the variable name as a string:
+For FORMAT_VAR, use STRINGIFY to get the name of the variable:
   #define FORMAT_VAR(buf, size, var) \\
       snprintf(buf, size, "%s = %d", STRINGIFY(var), var)
-Note the trap: "var" in quotes is already a string literal — the
-preprocessor does NOT expand macro parameters inside string literals,
-which is exactly why the # operator exists.
+The preprocessor does not replace macro parameters inside
+string literals, so "var" stays "var". The # operator exists
+for this reason.
 """,
 ]
 
 # ── 05: UB Lab ──────────────────────────────────────────
 #
-# These exercises look correct but contain subtle undefined behavior.
-# They compile and "work" on most systems, but sanitizers catch them.
-# Your task: identify and fix the UB.
+# Each exercise of this topic has undefined behavior. The sanitizers
+# report it. The exercises share one title and a number, because a
+# technical title would name the defect.
 
 [[exercises]]
 name = "ub_lab1"
@@ -307,11 +299,11 @@ test = true
 sanitizers = true
 hints = [
   """
-Look at the bit manipulation functions. What type is the literal 1?
+Look at the three functions. What type does the literal 1 have?
 """,
   """
-1 is a signed int. Left-shifting into the sign bit (bit 31 on 32-bit)
-is undefined behavior in C11.
+The literal 1 has type int. With a 32-bit int, 1 << 31 does not
+fit in int. That shift is undefined behavior in C11.
 """,
   """
 Use 1u (unsigned) instead of 1:
@@ -324,10 +316,9 @@ name = "ub_lab2"
 dir = "05_ub_lab"
 test = true
 sanitizers = true
-# Strict aliasing violations are only diagnosed with optimization enabled;
-# -Werror (in the base flags) turns the warning into a compile failure.
-# -Wstrict-aliasing is a gcc-only diagnostic (a no-op on clang), so this
-# exercise is meaningful only with gcc.
+# gcc reports a strict aliasing violation only with optimization on, and
+# -Werror in the base flags turns the warning into an error. clang accepts
+# -Wstrict-aliasing and ignores it, so this exercise is for gcc only.
 flags = ["-O2", "-Wstrict-aliasing=2"]
 compilers = ["gcc"]
 hints = [
@@ -337,7 +328,9 @@ Look at the pointer casts.
 """,
   """
 Casting float* to uint32_t* and dereferencing violates the
-strict aliasing rule (C11 6.5p7). The compiler may miscompile this.
+strict aliasing rule (C11 6.5p7). The compiler may miscompile
+this. A cast through void * or through another variable hides
+the access from the warning, but the access stays undefined.
 """,
   """
 Use memcpy() instead of pointer casts:
@@ -358,10 +351,10 @@ What happens to pointers into a block after realloc()?
 """,
   """
 realloc() may move the block to a new address.
-Any pointer into the OLD block becomes dangling.
+Any pointer into the old block becomes dangling.
 """,
   """
-Save the INDEX (offset) instead of the pointer.
+Save the index instead of the pointer.
 After realloc, recalculate: ptr = &arr[saved_index];
 """,
 ]
@@ -380,8 +373,9 @@ Signed integer overflow in multiplication is UB.
 13! = 6227020800, which exceeds INT_MAX (2147483647).
 """,
   """
-Check BEFORE multiplying: if (result > INT_MAX / i) return -1;
-This detects overflow without triggering it.
+Check before multiplying:
+  if (fact > INT_MAX / i) return -1;
+The division cannot overflow.
 """,
 ]
 
@@ -392,15 +386,16 @@ test = true
 sanitizers = true
 hints = [
   """
-How is the struct being allocated? Are ALL fields initialized?
+How does student_new allocate the Student?
+Which fields does it set?
 """,
   """
-malloc() returns uninitialized memory. Reading an uninitialized
-field is undefined behavior, even if it "happens to be zero."
+malloc returns uninitialized memory. Reading an uninitialized
+field is undefined behavior, even when the value read is 0.
 """,
   """
-Use memset(s, 0, sizeof(*s)) after malloc, or use calloc(1, sizeof(*s)).
-Or explicitly initialize every field after allocation.
+Call memset(s, 0, sizeof(*s)) after malloc, or allocate with
+calloc(1, sizeof(*s)). You can also set every field by hand.
 """,
 ]
 
@@ -411,14 +406,16 @@ test = true
 sanitizers = true
 hints = [
   """
-Look carefully at the loop bounds in find_last_index().
+For each function, find the last element that it reads or
+writes. Is that element inside the array?
 """,
   """
-i <= size reads one past the end. Use i < size.
+find_last_index reads buf[size]. my_strdup allocates len bytes
+and copies len + 1 bytes.
 """,
   """
-Also check my_strdup(): strlen(src) doesn't include the null terminator.
-Allocate strlen(src) + 1 bytes.
+In find_last_index, use i < size.
+In my_strdup, allocate strlen(src) + 1 bytes.
 """,
 ]
 
@@ -431,18 +428,21 @@ test = true
 sanitizers = true
 hints = [
   """
-strcat() has no way to limit how many bytes it writes.
-If src is longer than the remaining space in dst, it writes
-past the end of the buffer — undefined behavior!
+How many bytes can strcat write into dst? Compare that
+number with dst_size.
 """,
   """
-Compute the remaining space: remaining = dst_size - strlen(dst) - 1
-(the -1 reserves room for the null terminator).
+strcat cannot limit the number of bytes that it writes. If
+src is longer than the free space in dst, strcat writes past
+the end of the buffer. Compute the free space:
+  remaining = dst_size - strlen(dst) - 1
+The -1 keeps room for the terminator.
 """,
   """
-If src fits: memcpy(dst + dst_len, src, src_len + 1) and return 0.
-If not: memcpy only 'remaining' bytes, null-terminate, return -1.
-Handle the edge case where the buffer is already full.
+If src fits, copy it with its terminator and return 0:
+  memcpy(dst + dst_len, src, src_len + 1);
+If not, copy only remaining bytes, terminate dst and return -1.
+Handle the case where the buffer is already full.
 """,
 ]
 
@@ -453,18 +453,16 @@ test = true
 sanitizers = true
 hints = [
   """
-The function skips leading delimiters before scanning for the token.
-This means consecutive delimiters ("a,,b") lose the empty token between them.
+Run next_token by hand on "a,,b".
+Which tokens does it return?
 """,
   """
-Remove the while loop that skips delimiters at the start.
-The token should begin immediately at *cursor.
+The first loop skips the delimiters at the start. An empty
+token between two delimiters is lost.
 """,
   """
-Use NULL (not empty string) to signal "no more tokens":
-  if (*end == delim) *cursor = end + 1;
-  else *cursor = NULL;
-Then check *cursor == NULL at the top to return 0.
+Remove the loop that skips delimiters. The token starts at
+*cursor. If *cursor points to a delimiter, the token is empty.
 """,
 ]
 
@@ -475,17 +473,21 @@ test = true
 sanitizers = true
 hints = [
   """
-There are TWO bugs. The first: the sign character ('-' or '+')
-is parsed but never actually applied to the result.
+The function has two defects. Start with "-7".
+Where does the function use the sign?
 """,
   """
-Track the sign: int sign = 1; if minus, set sign = -1.
-At the end: *result = (int)(value * sign).
+Remember the sign in a variable, and apply it at the end,
+when you store the result.
 """,
   """
-The second bug: accumulating in int can overflow silently (UB).
-Use long for accumulation and check against INT_MAX/INT_MIN
-after each digit: if (value > (long)INT_MAX) return -2;
+The accumulation in an int overflows for large values. That
+is undefined behavior. Accumulate in an unsigned int, and
+check before each step that the next value fits:
+  if (value > (limit - digit) / 10u) return -2;
+  value = value * 10u + digit;
+limit is INT_MAX for a positive number and INT_MAX + 1u for
+a negative one.
 """,
 ]
 
@@ -498,16 +500,19 @@ test = true
 sanitizers = false
 hints = [
   """
-The compiler adds padding between struct fields to satisfy alignment.
-An int (4 bytes) must be aligned to a 4-byte boundary.
+Each field starts at a multiple of its alignment. On the ABIs
+of this exercise, a double is aligned to 8 bytes and an int
+to 4 bytes.
 """,
   """
-Reorder the fields from largest to smallest to minimize padding:
-  double (8) → int (4) → short (2) → char (1)
+flag takes 1 byte and value must start at offset 8, so 7
+bytes of padding follow flag. After count there are 4 more
+bytes of padding, because the size of the struct must be a
+multiple of 8.
 """,
   """
-The optimized struct should be 16 bytes instead of 24.
-Use sizeof() to verify your reordering worked.
+Order the fields from the largest alignment to the smallest:
+double, int, char. The struct then has 16 bytes.
 """,
 ]
 
@@ -518,20 +523,22 @@ test = true
 sanitizers = true
 hints = [
   """
-stack_pop() must check if the stack is empty before decrementing count.
-Popping from an empty stack is undefined behavior (negative index).
+main uses the value that stack_push returns. Which type does
+the prototype of stack_push give it? Then look at stack_pop:
+what does it do when the stack is empty?
 """,
   """
-Return an error value (like -1 or 0) when the stack is empty.
-The test checks that stack_pop on an empty stack returns a sentinel.
+stack_pop must return -1 when s->top is 0, before it changes
+s->top.
 """,
   """
-In stack_push(), when the array is full, double the capacity with
-CMETAL_REALLOC (an alias of realloc that the tests can force to fail).
-Use a temporary pointer to avoid losing data if it fails — and make
-the failure part of the contract: stack_push returns int (0 on success,
--1 on failure, stack untouched). The demo and the tests already call the
-new signature; update capacity only after realloc succeeds.
+In stack_push, this line loses the old pointer when the
+allocation fails:
+  s->data = CMETAL_REALLOC(s->data, ...);
+Use a temporary pointer. Return -1 before you change s. Set
+s->capacity only after the allocation succeeds. Return 0 at
+the end of the function. Change the prototype at the top of
+the file too.
 """,
 ]
 
@@ -542,18 +549,21 @@ test = true
 sanitizers = true
 hints = [
   """
-list_free() must free each node, but you can't access node->next
-after freeing the node! Save the next pointer first.
+Push 10, then push 20.
+What does the node with the value 20 point to?
 """,
   """
-Use a loop:
-  struct node *cur = *head;
-  while (cur) { struct node *next = cur->next; free(cur); cur = next; }
-  *head = NULL;
+In list_push_front, the new node must point to the old head:
+  new_node->next = head;
 """,
   """
-list_push_front() must set new_node->next to the current head,
-then update *head to point to new_node.
+list_free must free every node. Save the next pointer before
+you free a node:
+  while (cur) {
+      struct node *next = cur->next;
+      free(cur);
+      cur = next;
+  }
 """,
 ]
 
@@ -566,12 +576,12 @@ test = true
 sanitizers = false
 hints = [
   """
-array_map() calls fn(arr[i]) but never stores the result.
-The function pointer returns an int — what should you do with it?
+array_map calls fn for each element.
+What happens to the value that fn returns?
 """,
   """
-Store the result back: arr[i] = fn(arr[i]);
-The function transforms each element IN PLACE.
+Store the value in the array:
+  arr[i] = fn(arr[i]);
 """,
 ]
 
@@ -582,22 +592,20 @@ test = true
 sanitizers = true
 hints = [
   """
-Two problems: how element addresses are computed, and where the swap
-buffer's size comes from. Byte offsets need a char* base — and can a
-fixed 64-byte buffer really hold an element of ANY size?
+bubble_sort must sort elements of any size. How does it
+compute the address of element j? How large is its swap
+buffer?
 """,
   """
-(int *)base + j * size advances by j*size INTS, i.e. j*size*sizeof(int)
-bytes. Cast to char* / unsigned char* so the arithmetic is in bytes:
-  (char *)base + j * size
+(int *)base + j * size moves by j * size ints, which is
+j * size * sizeof(int) bytes. Cast base to unsigned char * so
+that the offset is in bytes.
 """,
   """
-The element size is only known at runtime, so allocate the swap buffer
-with CMETAL_MALLOC(size) — an alias of malloc that the failure test can
-force to fail — and free it before returning. If it fails, return
--1 without touching the array; return 0 on success — the tests already
-call the int-returning contract. (A fixed tmp[64] silently overflows
-for bigger elements: that is what test_sort_large_elements catches.)
+The element size is known only at run time. Allocate the swap
+buffer with CMETAL_MALLOC(size) and free it before the
+function returns. If the allocation fails, return -1 before
+you change the array. Return 0 at the end.
 """,
 ]
 
@@ -608,17 +616,17 @@ test = true
 sanitizers = false
 hints = [
   """
-String comparison with == compares POINTERS, not content.
-Two different string literals may have different addresses even
-if they contain the same text.
+main passes string literals to dispatch. The tests pass char
+arrays. What does ops[i].name == name compare?
 """,
   """
-Use strcmp(ops[i].name, name) == 0 to compare strings by content.
-Remember to #include <string.h>.
+The == operator compares the two pointers, not the characters.
+The compiler can store equal string literals at one address,
+so the comparison in main succeeds by chance.
 """,
   """
-When the operation is found, store the result: *result = ops[i].execute(a, b);
-Don't forget to return 0 on success, -1 if the operation isn't found.
+Compare the characters with strcmp:
+  if (strcmp(ops[i].name, name) == 0)
 """,
 ]
 
@@ -631,14 +639,18 @@ test = true
 sanitizers = false
 hints = [
   """
-The functions don't modify their input, but the parameters aren't
-declared const. The test passes const-qualified arguments.
+Read the error of the compiler.
+Which qualifier does each call discard?
 """,
   """
-Add const to read-only parameters:
+The functions only read their input. A parameter that is not
+declared const cannot receive a pointer to const data.
+""",
+  """
+Add const to the parameters that are only read:
   size_t string_length(const char *s)
   int array_max(const int *arr, int len)
-  void print_person(const struct person *p, char *buf, size_t buf_size)
+  void print_person(const struct person *p, ...)
 """,
 ]
 
@@ -649,21 +661,20 @@ test = true
 sanitizers = true
 hints = [
   """
-find_first() only reads the array — its parameter and return type
-should both be const int *. The test passes a const int[], so the
-non-const version doesn't even compile with -Werror.
+find_first only reads the array. Which type must its parameter
+have to accept a const int array? Which type must it return?
 """,
   """
-In array_fill() the real bug is the final `*arr = 0`: after the loop,
-arr points one past the end of the buffer, so that write is out of
-bounds — the sanitizer run flags it in the demo.
+Use const int * for the parameter and for the return type of
+find_first. In array_fill, follow arr through the loop. Where
+does it point when the last statement runs?
 """,
   """
-Drop the stray sentinel write and use index-based access. Declaring
-the parameter `int *const arr` makes the compiler reject any arr++
-inside the function — useful self-defense, but a top-level const is
-not part of the function's type (C11 6.7.6.3): callers can't rely on
-it and no test can enforce it.
+Remove the write after the loop: it is one element past the
+end. You can also declare the parameter int *const arr and
+use arr[i]. The compiler then rejects arr++. A top-level const
+is not part of the type of the function (C11 6.7.6.3), so
+callers and tests cannot require it.
 """,
 ]
 
@@ -674,19 +685,18 @@ test = true
 sanitizers = true
 hints = [
   """
-config_describe() accidentally modifies the struct's fields.
-If the parameter were const struct config *, the compiler would
-catch the accidental writes.
+The tests call config_describe with a const struct config *.
+Which type must the parameter have?
 """,
   """
-Change config_describe to take const struct config *c.
-Remove the lines that set c->width = 0 and c->height = 0 —
-they won't compile with const, which is the point!
+Declare the parameter as const struct config *c. The compiler
+then rejects the two lines that write to c->width and
+c->height. Remove them.
 """,
   """
-config_create() only copies the first character of the title.
-Use snprintf(c->title, sizeof(c->title), "%s", title) to copy
-the full string safely.
+config_create copies only the first character of the title.
+Copy the whole string, with a limit:
+  snprintf(c->title, sizeof(c->title), "%s", title);
 """,
 ]
 
@@ -696,18 +706,22 @@ the full string safely.
 name = "error_handling1"
 dir = "10_error_handling"
 test = true
-sanitizers = false
+sanitizers = true
 hints = [
   """
-What happens when you divide by zero? The C standard says it's
-undefined behavior — the program can crash or do anything.
+Which values of b make a / b undefined?
+Which cases does the contract name?
 """,
   """
-Check b == 0 before dividing: if (b == 0) return MATH_DIV_ZERO;
+Division by zero is undefined behavior. Check b before the
+division:
+  if (b == 0) return MATH_DIV_ZERO;
 """,
   """
-There's another edge case: INT_MIN / -1 overflows because
-|INT_MIN| > INT_MAX. Check: if (a == INT_MIN && b == -1) return MATH_OVERFLOW;
+INT_MIN / -1 is INT_MAX + 1, which does not fit in an int.
+Check this case too:
+  if (a == INT_MIN && b == -1) return MATH_OVERFLOW;
+safe_modulo needs the same two checks.
 """,
 ]
 
@@ -718,17 +732,20 @@ test = true
 sanitizers = true
 hints = [
   """
-The function doesn't check for NULL input. Dereferencing NULL
-is undefined behavior — add a check at the very beginning.
+read_pair uses input before it checks it. What happens when
+input is NULL? What happens when the string has no comma?
 """,
   """
-After finding (or not finding) the comma, check if comma is NULL.
-If no comma was found, return -2.
+Return -1 at the start if input is NULL or empty. After the
+loop, return -2 if comma is still NULL.
 """,
   """
-The helper is_valid_int() is called but its return value is ignored.
-Use it: if (!is_valid_int(input, first_len)) return -3;
-Don't modify *a or *b until validation passes.
+read_pair calls is_valid_int and ignores the value that it
+returns. Use that value before you call parse_int:
+  if (!is_valid_int(input, first_len)) return -3;
+Do the same for the second number, with -4. Convert the two
+numbers into local variables, and write *a and *b only when
+both conversions succeed.
 """,
 ]
 
@@ -739,20 +756,20 @@ test = true
 sanitizers = true
 hints = [
   """
-error_set() uses vsprintf() which has no buffer size limit.
-If the formatted message is too long, it overflows the buffer.
+error_set calls vsprintf. How many characters can vsprintf
+write into err->message?
 """,
   """
-Use vsnprintf(err->message, sizeof(err->message), fmt, args)
-to limit the output to the buffer size.
+vsprintf has no limit. Use vsnprintf with the size of the
+buffer:
+  vsnprintf(err->message, sizeof(err->message), fmt, args);
 """,
   """
-parse_config_line() must validate all inputs:
-  - Check line != NULL
-  - Check '=' exists in line
-  - Check key length fits in key_size
-  - Check value length fits in value_size
-Set a descriptive error message for each failure.
+parse_config_line must check four conditions before it copies
+anything: line is not NULL, line has an '=', the key and its
+terminator fit in key_size bytes, and the value and its
+terminator fit in value_size bytes. For each failure, call
+error_set with a code other than 0 and return -1.
 """,
 ]
 
@@ -765,16 +782,19 @@ test = true
 sanitizers = false
 hints = [
   """
-count_set_bits() only loops 16 times — but unsigned int is 32 bits!
-The loop also shifts n LEFT instead of RIGHT, corrupting the value.
+Follow count_set_bits by hand with n = 0xFF. How many times
+does the loop run? What does n hold after each iteration?
 """,
   """
-Use while (n) { count += n & 1u; n >>= 1; } to count all set bits.
-This naturally handles any number of bits.
+The loop tests only 16 bit positions. It also shifts n to the
+left, which moves the bits that it has not tested yet. Test
+the lowest bit and shift n to the right instead:
+  while (n) { count += n & 1u; n >>= 1; }
 """,
   """
-is_power_of_two() returns 1 for n=0, but 0 is NOT a power of two.
-Add a guard: return n != 0 && (n & (n - 1)) == 0;
+n & (n - 1) clears the lowest bit of n that is 1. The result
+is 0 when n has one bit set, and also when n is 0. Exclude 0:
+  return n != 0 && (n & (n - 1)) == 0;
 """,
 ]
 
@@ -785,16 +805,18 @@ test = true
 sanitizers = false
 hints = [
   """
-pack_rgb(): red should be shifted by 16 bits, green by 8.
-Check that each component is cast to uint32_t before shifting.
+pack_rgb must put red in bits 23 to 16 and green in bits 15
+to 8. Where does each shift put its component?
 """,
   """
-unpack_rgb(): red is at bits 16-23, green at 8-15, blue at 0-7.
-Shift right and mask with 0xFF.
+pack_rgb shifts red by 8, like green, so the two components
+overlap. Shift red by 16:
+  ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b
 """,
   """
-extract_bits(): the mask should be (1u << count) - 1, not (1u << count).
-The subtraction turns a single high bit into 'count' consecutive 1-bits.
+In extract_bits, 1u << count has only one bit set. A mask of
+count bits is one less than that value:
+  uint32_t mask = (1u << count) - 1;
 """,
 ]
 
@@ -805,25 +827,25 @@ test = true
 sanitizers = false
 hints = [
   """
-next_power_of_two() doubles exact powers of two (8 → 16 instead of 8).
-You need to subtract 1 first: n-- before the bit-smearing.
+Run next_power_of_two by hand with n = 8. Which bits are set
+after the five shifts? What does the function return?
 """,
   """
-The bit-smearing pattern fills all bits below the highest set bit:
-  n |= n >> 1; n |= n >> 2; n |= n >> 4; ...
-Then n + 1 gives the next power of two. But only after n--.
+For a power of two, the shifts set all the lower bits, and
+n + 1 is the next power of two. Subtract 1 from n before the
+shifts:
+  n--;
 """,
   """
-highest_set_bit() returns pos + 1 instead of pos.
-Bit positions are 0-indexed: bit 0 is the LSB.
-Just return pos directly.
+highest_set_bit counts one shift for each position above bit
+0, so pos is already the answer. Return pos, not pos + 1.
 """,
 ]
 
 # ── 12: Encodings ───────────────────────────────────────
 #
-# Bytes on the wire: the techniques every binary format — and every
-# bytecode file — is made of. Endianness, varints, bit packing.
+# The techniques of binary formats and bytecode files: byte order,
+# varints and bit packing.
 
 [[exercises]]
 name = "encodings1"
@@ -832,22 +854,23 @@ test = true
 sanitizers = true
 hints = [
   """
-Casting the buffer to uint32_t* makes three mistakes at once: the
-bytes land in HOST order (not the format's), the cast breaks strict
-aliasing (C11 6.5p7), and buf+1 makes the store misaligned — UBSan
-flags that at runtime.
+write_u32_le stores a whole uint32_t through a cast pointer.
+Which address does main pass in the second call? Which byte
+order does that store use?
 """,
   """
-Write the four bytes yourself with shifts:
-  buf[0] = value & 0xFF;  buf[1] = (value >> 8) & 0xFF;  ...
-No cast, no alignment requirement, and the byte order is decided by
-YOU, not by the CPU.
+The store through (uint32_t *)buf has three defects. It uses
+the byte order of the CPU. It breaks the strict aliasing rule
+(C11 6.5p7). It is misaligned when buf is not a multiple of 4.
+Store the four bytes one at a time:
+  buf[0] = (uint8_t)(value & 0xFF);
+  buf[1] = (uint8_t)((value >> 8) & 0xFF);
 """,
   """
-On the read side, remember ub3: buf[3] is promoted to signed int, so
-buf[3] << 24 overflows for bytes >= 0x80. Cast first:
-  (uint32_t)buf[0] | ((uint32_t)buf[1] << 8)
-  | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 24)
+In read_u32_le, buf[3] is promoted to int before the shift.
+For a byte of 0x80 or more, buf[3] << 24 overflows an int.
+Cast each byte to uint32_t before the shift:
+  (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) | ...
 """,
 ]
 
@@ -858,22 +881,21 @@ test = true
 sanitizers = true
 hints = [
   """
-Encoding is fine — the decoder is the problem: it trusts its input.
-Decoding is PARSING, and parsers get fed garbage: truncated buffers,
-endless continuation bits, values too big for the type.
+varint_decode has a parameter that it does not use. What
+happens when the last byte of the input has its high bit set?
 """,
   """
-Three checks are missing: stop at `len` (truncated input -> return 0),
-stop at 5 bytes (a uint32_t varint can never need more), and reject a
-5th byte carrying more than 4 payload bits (the value wouldn't fit —
-accepting it would silently drop the top bits).
+The decoder needs three checks. It must stop at len bytes. It
+must stop at 5 bytes, because a uint32_t never needs more. It
+must reject a 5th byte with more than 4 bits of value, because
+those bits do not fit in 32 bits.
 """,
   """
-Structure the loop around the limit:
+Put the two limits in the loop:
   for (size_t i = 0; i < len && i < 5; i++) { ... }
-On the 5th byte check (bits >> 4) != 0 -> return 0. Write *out only
-when the terminating byte was actually seen (see error_handling2:
-no partial results from a failed parse).
+For the 5th byte, return 0 if (bits >> 4) != 0. Write *out
+only when you find a byte with its high bit clear. Return 0
+after the loop.
 """,
 ]
 
@@ -884,29 +906,27 @@ test = true
 sanitizers = true
 hints = [
   """
-Two separate bugs. The first is bitwise2's precondition come true:
-(1u << width) - 1 is undefined at width == 32 (shift by the full type
-width, C11 6.5.7p3) — and THIS contract allows width 32.
+pack_bits and unpack_bits have two defects. One of them shows
+only with a width of 32. Which expression depends on width?
 """,
   """
-Build the mask in a wider type, where << 32 is still in range:
+(1u << width) - 1 is undefined when width is 32, because the
+shift is as wide as the type (C11 6.5.7p3). Build the mask in
+a 64-bit type, where a shift by 32 is defined:
   (uint32_t)((1ull << width) - 1)
-The 64-bit accumulator in the loop is the same idea already applied.
 """,
   """
-The second bug: after the loop, up to 7 bits can still be sitting in
-the accumulator. Flush them:
-  if (nbits > 0) out[n++] = acc & 0xFF;
-That's what makes the byte count (count*width + 7) / 8 — the +7 IS
-the partial byte.
+After the loop of pack_bits, up to 7 bits can remain in acc.
+Write them as one more byte:
+  if (nbits > 0) out[n++] = (uint8_t)(acc & 0xFF);
 """,
 ]
 
 # ── 13: Tagged Unions ───────────────────────────────────
 #
-# An enum plus a union: the workhorse of variant data — config values,
-# protocol messages, reusable slots. The tag is a promise only your
-# code keeps.
+# A tagged union is an enum and a union. Config values, protocol
+# messages and reusable slots use it. The compiler does not check that
+# the tag matches the member in use: the code must.
 
 [[exercises]]
 name = "tagged1"
@@ -915,21 +935,20 @@ test = true
 sanitizers = true
 hints = [
   """
-Nothing connects the tag to the union but discipline: reading a member
-the tag doesn't vouch for is reading memory that was never written.
-Every accessor must check the tag FIRST — and free() must only run
-for variants that actually own memory.
+main calls config_free on a value that holds a number. Which
+member of the union does config_free pass to free?
 """,
   """
-The accessor contract mirrors error_handling2: on a tag mismatch
-return -1 and leave *out untouched — no partial results.
+Nothing in C connects the tag to the union. Each function
+must read the tag before it reads a member. The accessors
+return -1 when the tag does not match:
   if (v->type != CFG_NUMBER) return -1;
 """,
   """
-config_free: free only when the tag says CFG_STRING, then reset the
-whole value with *v = config_null() — that also makes a second free
-a harmless no-op. For equality, strings compare with strcmp, not ==
-(function_pointers3, inside a union this time).
+config_free must call free only when the type is CFG_STRING.
+Then it resets the value: *v = config_null(). A second call
+finds CFG_NULL and frees nothing. config_equal must compare
+two strings with strcmp, not with ==.
 """,
 ]
 
@@ -938,24 +957,26 @@ name = "tagged2"
 dir = "13_tagged_unions"
 test = true
 sanitizers = true
+# clang does not turn this warning on with -Wall -Wextra.
+flags = ["-Wimplicit-fallthrough"]
 hints = [
   """
-Two separate diseases: a case that FALLS THROUGH into the next
-(missing break), and a default: that silently swallows every variant
-you forgot — today MSG_CLOSE, tomorrow whatever you add next.
+The compiler names the line where a case falls through into
+the next one. Which statement is missing at the end of that
+case?
 """,
   """
-Don't just add the missing case — DELETE the default. With -Wall,
--Wswitch warns when a switch on an enum misses a case and has no
-default; -Werror makes that a build failure. The compiler becomes
-your exhaustiveness checker.
+Each default label also handles MSG_CLOSE, with the wrong
+result. A default label handles every type that the switch
+does not name, including types that are added later.
 """,
   """
-handle_message: three cases, each ending in break —
+Remove both default labels and add a case for MSG_CLOSE:
   case MSG_CLOSE: result = -m->as.close.code; break;
-message_type_name: same, return "close" for MSG_CLOSE, and no default
-in the switch (an unreachable return after it satisfies the compiler
-for invalid values).
+Without a default label, the compiler warns when a switch on
+an enum misses a value (-Wswitch), and cmetal turns the
+warning into an error. In message_type_name, put a return
+after the switch for values that are not valid.
 """,
 ]
 
@@ -966,23 +987,20 @@ test = true
 sanitizers = true
 hints = [
   """
-Two moments of truth for a union that OWNS memory: copying it (a
-struct assignment copies the pointer — two owners, one buffer, and
-the second free is a double free) and changing its variant (the old
-payload's lifetime ends there — not freeing it is a leak).
+attr_copy assigns the whole struct. For a text value, which
+memory do *dst and *src point to after the assignment?
 """,
   """
-attr_copy: for ATTR_TEXT allocate with CMETAL_MALLOC and copy the
-bytes; return -1 with *dst untouched if the allocation fails (the
-tests force that with cmetal_fail_next_alloc — a shallow copy that
-allocates nothing cannot honor the contract). Other variants copy
-by value.
+For ATTR_TEXT, attr_copy must allocate a new buffer with
+CMETAL_MALLOC and copy the characters. If the allocation
+fails, return -1 before you change *dst. Copy the other types
+with an assignment.
 """,
   """
-Both attr_set_* start the transition by releasing the old payload:
-attr_free(a) does exactly that. In attr_set_text, free the old value
-only AFTER the new allocation succeeded, so a failed allocation
-keeps the slot intact.
+attr_set_number and attr_set_text must release the old value
+first. attr_free does that. In attr_set_text, call attr_free
+only after the new allocation succeeds, so that a failed
+allocation keeps the old value.
 """,
 ]
 
@@ -993,28 +1011,27 @@ test = true
 sanitizers = true
 hints = [
   """
-The idiom's entire contract is one word: FIRST. C11 6.7.2.1p15
-guarantees no padding before a struct's first member, so a pointer to
-the struct and a pointer to its first member are the same address —
-that is what makes the (Node *) upcast valid. Where did Image put its
-header?
+image_new returns (Node *)img. Which member of Image is at
+the address img? Compare Image with Paragraph.
 """,
   """
-Move `Node base;` to the top of Image. The order of the fields AFTER
-the header is free; the header's position is not. Once it's first,
-(Node *)img reads the real tag instead of a pixel count.
+C11 guarantees that a struct has no padding before its first
+member (6.7.2.1p15). A pointer to a struct and a pointer to
+its first member are the same address. The cast to Node * is
+valid only if the Node is the first member. Move base to the
+top of Image.
 """,
   """
-Second bug: in node_text_length, the NODE_IMAGE branch downcasts to
-Paragraph — a copy-paste. The tag check buys nothing if the cast that
-follows ignores it. An image has no text: return 0.
+In node_text_length, the case for NODE_IMAGE converts the
+node to a Paragraph *. An image has no text. Return 0 in that
+case.
 """,
 ]
 
 # ── 14: Hash Tables ─────────────────────────────────────
 #
-# From the hash function to a growing, deleting, interning table —
-# the index structure behind caches, routing tables and symbol pools.
+# A hash table, from the hash function to growth, deletion and
+# interning. Caches, routing tables and symbol pools use one.
 
 [[exercises]]
 name = "hash1"
@@ -1023,23 +1040,20 @@ test = true
 sanitizers = true
 hints = [
   """
-Two details ARE the algorithm: FNV-1a means xor-the-byte FIRST, then
-multiply by the prime (multiply-first is FNV-1, a different function
-with different published vectors) — and the byte must be UNSIGNED.
+Compare the loop with the description of FNV-1a at the top of
+the file. In which order does the loop do the two operations?
 """,
   """
-Plain char MAY be signed (it is on the current CI targets): for
-bytes >= 0x80, (uint32_t)*p then sign-extends to 0xFFFFFFxx before
-the xor — the bug is depending on that implementation choice at all.
-Cast through uint8_t:
-  hash ^= (uint8_t)*p;
-""",
-  """
-The fixed loop body, in order:
-  hash ^= (uint8_t)*p;
+FNV-1a does the exclusive or first and the multiplication
+second. The other order is a different algorithm, FNV-1:
+  hash ^= ...;
   hash *= FNV_PRIME;
-The tests pin published vectors — if "" and "a" pass but "caf\\xE8"
-fails, it's the sign; if everything fails, it's the order.
+""",
+  """
+char can be a signed type. A byte of 0x80 or more is then a
+negative value, and its conversion to uint32_t gives
+0xFFFFFFxx. Convert the byte to uint8_t first:
+  hash ^= (uint8_t)*p;
 """,
 ]
 
@@ -1050,24 +1064,23 @@ test = true
 sanitizers = true
 hints = [
   """
-Linear probing has one word of truth: NEXT. After the last slot, the
-next one is slot 0 — probes wrap. And probing is not just for
-insertion: lookup must walk the same chain the insert walked.
+"port", "path" and "name" have home slot 6, and the table has
+slots 0 to 7. Where must table_put store the third key? Where
+does table_get look for a key?
 """,
   """
-Walk offsets, not raw indexes:
-  for (n = 0; n < TABLE_CAPACITY; n++) {
+The probe of table_put stops at slot 7. Probe by offset, and
+use the modulo to continue from slot 0:
+  for (uint32_t n = 0; n < TABLE_CAPACITY; n++) {
       Entry *e = &t->entries[(start + n) % TABLE_CAPACITY];
       ...
   }
-The modulo is the wraparound.
 """,
   """
-get() mirrors put(): probe from the home slot; an UNUSED slot ends
-the chain (return -1), a key match returns the value, anything else
-keeps probing. The "size"/"time" and "port"/"path"/"name" tests are
-collision clusters computed offline — they exercise exactly these
-two paths.
+table_get looks only at the home slot. It must probe like
+table_put. A slot that is not used ends the search with -1. A
+slot with the same key gives the value. For any other slot,
+the function tries the next one.
 """,
 ]
 
@@ -1078,21 +1091,20 @@ test = true
 sanitizers = true
 hints = [
   """
-Deleting by clearing to EMPTY cuts the probe chain: lookups stop at
-empty slots, so every key that probed PAST the deleted one becomes
-unreachable. The slot needs a third state that says "someone lived
-here": the tombstone.
+table_get stops at an empty slot. What does table_delete do
+to the slot of "size"? In which slot is "time"?
 """,
   """
-Rules per state — get(): EMPTY ends the chain, TOMBSTONE is walked
-through, USED is compared. delete(): mark SLOT_TOMBSTONE, not
-SLOT_EMPTY.
+A slot needs a third state for a key that was removed. This
+state is often called a tombstone. table_delete sets it.
+table_get does not stop at a tombstone: it goes on to the next
+slot.
 """,
   """
-put() must REUSE tombstones or ghosts eat the table (that's what
-test_ghosts_do_not_fill_the_table checks): remember the first
-tombstone passed while probing; if the chain ends without finding
-the key, insert there instead of in a fresh slot.
+table_put can store a new key in a tombstone, but only after
+it has searched the whole chain for the key. Remember the
+first tombstone that the probe passes. Use it when the probe
+reaches an empty slot or has tried every slot.
 """,
 ]
 
@@ -1103,22 +1115,20 @@ test = true
 sanitizers = true
 hints = [
   """
-Home slots are hash % capacity. Change the capacity and almost every
-home MOVES: "size" lives at slot 4 of 8 but slot 12 of 16. A byte
-copy preserves the old layout in a world with new geometry.
+The home slot of a key is its hash modulo the capacity. What
+happens to the home slot of "size" when the capacity changes
+from 8 to 16? Where does table_grow put the old entries?
 """,
   """
-Growth = re-insert: for each old entry, probe the NEW array from
-hash % new_cap and place it in the first free slot. (No tombstones
-here: this table has no delete, so a plain probe suffices.)
+table_grow must insert every old entry into the new array
+again: compute its home slot with the new capacity and probe
+for a free slot. Then free the old array.
 """,
   """
-Three more contract points: an UPDATE is not an insertion — look the
-key up first, and only grow for real insertions (updating at high
-load must neither grow nor fail); free the OLD array once the new one
-is in place (the demo grows once — the leak sanitizer counts
-generations); if the growth allocation fails return -1 with the table
-untouched — cmetal_fail_next_alloc forces exactly that.
+In table_put, search for the key first. If the key is in the
+table, update the value and return. Decide whether to grow
+only for a new key, and compute the home slot again after the
+table grows.
 """,
 ]
 
@@ -1129,30 +1139,27 @@ test = true
 sanitizers = true
 hints = [
   """
-Interning is an identity contract: equal contents -> the SAME
-pointer, forever. That requires two things this pool skips: looking
-up before inserting, and OWNING a private copy of the string.
+main interns the contents of buf and then writes another
+string into buf. Which pointer did the pool store? What does
+pool_free pass to free?
 """,
   """
-Lookup first:
-  for each item: if strcmp(item, s) == 0 return item;
-Only when absent does the pool allocate — which also means a failed
-allocation can only happen for NEW strings (the tests rely on that:
-re-interning an existing string succeeds even when allocation is
-armed to fail).
+The pool must own its strings. Allocate strlen(s) + 1 bytes
+with CMETAL_MALLOC, copy s, and store the copy. If the
+allocation fails, return NULL and leave the pool unchanged.
 """,
   """
-Own the copy: allocate len+1 with CMETAL_MALLOC, memcpy, store the
-copy — never the caller's pointer (their buffer will be reused; the
-demo does it on purpose). On allocation failure return NULL with the
-pool untouched.
+pool_intern must search the pool before it adds a string:
+  if (strcmp(p->items[i], s) == 0) return p->items[i];
+A string that is already in the pool then needs no
+allocation.
 """,
 ]
 
 # ── 15: Arenas ──────────────────────────────────────────
 #
-# Lifetime by construction: allocate by bumping, free everything at
-# once — and copy out whatever must survive.
+# An arena allocates by moving a cursor and frees everything at once.
+# Data that must outlive the arena is copied out of it.
 
 [[exercises]]
 name = "arena1"
@@ -1161,19 +1168,23 @@ test = true
 sanitizers = true
 hints = [
   """
-Two rules make a bump allocator: round the cursor UP to ARENA_ALIGN
-before each allocation (or an odd-sized request misaligns the next
-one), and stop at the end of the block (or the bump walks off it).
+main allocates 1 byte and then a double. Which address does
+the second arena_alloc return? What does arena_alloc do when
+the request is larger than the free part of the block?
 """,
   """
-Alignment is a mask: start = (used + ALIGN-1) & ~(ALIGN-1).
-The capacity check must come BEFORE the bump — and watch the form:
-used + size can overflow. Guard size > capacity first, then compare
-start > capacity - size (encodings2's lesson, allocator edition).
+Round the cursor up to a multiple of ARENA_ALIGN before each
+allocation:
+  size_t start = a->used + (ARENA_ALIGN - 1);
+  start &= ~(ARENA_ALIGN - 1);
 """,
   """
-On a refused request return NULL and change NOTHING: the tests
-allocate right after a refusal and expect the arena intact.
+Check the capacity before you move the cursor. The sum
+start + size can overflow for a very large size, so compare
+in this form:
+  if (size > a->capacity || start > a->capacity - size)
+      return NULL;
+Return NULL without changing the arena.
 """,
 ]
 
@@ -1184,22 +1195,21 @@ test = true
 sanitizers = true
 hints = [
   """
-Two bugs: an oversized request (bigger than any block, present or
-future) slips through the bounds check, and the fresh block replaces
-the head WITHOUT linking to the previous generation — destroy then
-frees only the newest block, and the leak sanitizer counts the rest.
+main asks for ARENA_BLOCK_SIZE + 1 bytes. What is the value
+of ARENA_BLOCK_SIZE - size for that request? Both operands
+are unsigned.
 """,
   """
-Guard first: if (size > ARENA_BLOCK_SIZE) return NULL. Without it,
-ARENA_BLOCK_SIZE - size underflows (both unsigned) and the check
-silently passes — the same subtraction trap encodings2 pinned.
+Refuse a request that no block can hold, before the other
+check:
+  if (size > ARENA_BLOCK_SIZE) return NULL;
 """,
   """
-Growth is a push onto the chain:
+When the arena grows, the new block must point to the old
+one:
   fresh->next = a->head;
   a->head = fresh;
-destroy already walks ->next — it finds every generation as soon as
-the chain is real.
+arena_destroy follows next, so it then frees every block.
 """,
 ]
 
@@ -1210,31 +1220,28 @@ test = true
 sanitizers = true
 hints = [
   """
-The boundary rule: everything ALLOCATED for the request may live in
-the scratch arena; everything RETURNED from the request must not —
-it dies at arena_destroy, and the caller is still holding it. And a
-missing '=' is a parse error, not a license to scan past the
-terminator.
+main destroys the arena and then prints the value. In which
+memory does handle_request store the value?
 """,
   """
-strchr(line, '=') returns NULL when absent: that's the error path
-(return NULL). The tests also probe the empty line and "key=" (an
-empty VALUE is valid; a missing delimiter is not).
+The copy of the name can stay in the arena. The value must
+outlive the arena, so it needs its own memory. Allocate
+value_len + 1 bytes with CMETAL_MALLOC and copy the value
+there. The caller frees it.
 """,
   """
-Copy the value OUT: allocate with CMETAL_MALLOC (caller owns and
-frees), memcpy len+1 bytes. Scratch keeps the temporaries — the key
-copy in the solution stands for a real handler's per-request work.
-test_result_escapes_the_arena checks structurally that the result is
-not arena-owned; the demo checks it the hard way, after destroy.
+A line without '=' is an error. strchr(line, '=') returns
+NULL in that case, and handle_request must return NULL too:
+  const char *eq = strchr(line, '=');
+  if (!eq) return NULL;
 """,
 ]
 
 # ── 16: Garbage Collection ──────────────────────────────
 #
-# When references form a graph with cycles, ownership stops being a
-# tree and free() has no single home: reachability from roots decides
-# what lives. Mark, sweep, finalize.
+# When objects refer to each other in a graph with cycles, no single
+# owner can free them. A collector frees the objects that are not
+# reachable from the roots: it marks, sweeps and releases resources.
 
 [[exercises]]
 name = "gc1"
@@ -1243,24 +1250,19 @@ test = true
 sanitizers = true
 hints = [
   """
-Mark is graph traversal with a visited set — and the visited set is
-already in the struct: the marked flag. Two properties to restore:
-every reference is followed (not just refs[0]), and an already-marked
-object is not entered again (or a cycle recurses until the stack
-dies).
+a refers to b, and b refers to a. Follow the calls of mark by
+hand, starting from a. When does the recursion stop?
 """,
   """
-The guard comes FIRST:
+The marked flag also says that mark has already visited an
+object. Return at once for an object that is marked:
   if (o->marked) return;
   o->marked = true;
-Then the traversal is a loop over ref_count, recursing into each.
 """,
   """
-The tests count live objects: a root with two children keeps 3 alive
-(kills the refs[0]-only walk), and a rooted A<->B cycle keeps 2 alive
-and TERMINATES (kills the missing guard). Unrooting the cycle then
-collects both — cycles are garbage like anything else once
-unreachable.
+mark follows only the first reference of an object. An object
+is reachable through any of its references:
+  for (size_t i = 0; i < o->ref_count; i++) mark(o->refs[i]);
 """,
 ]
 
@@ -1271,26 +1273,23 @@ test = true
 sanitizers = true
 hints = [
   """
-Two disciplines: freed objects must leave the all-list (or the next
-walk threads through freed memory — the sweep's own loop already
-reads o->next from a corpse), and marks must be cleared at the start
-of every collection (or "reachable once" means "immortal").
+The sweep frees an object. Which pointers in the heap still
+point to that object after free(o)?
 """,
   """
-Unlink with a pointer to pointer:
+Remove an object from the list before you free it. Walk the
+list with a pointer to the link:
   Obj **link = &h->all;
   while (*link) {
       Obj *o = *link;
-      if (!o->marked) { *link = o->next; free(o); ... }
-      else            { link = &o->next; }
+      if (!o->marked) { *link = o->next; free(o); h->live--; }
+      else { link = &o->next; }
   }
-One assignment removes any node — the head included, no special case.
 """,
   """
-Clear the marks in a first pass over the all-list, BEFORE marking
-from roots. test_marks_do_not_leak_across_collections is the
-scenario: reachable today, unrooted tomorrow — the next collection
-must reclaim it.
+The marked flags of one collection must not stay set for the
+next one. Clear every flag before the mark phase:
+  for (Obj *o = h->all; o; o = o->next) o->marked = false;
 """,
 ]
 
@@ -1301,30 +1300,30 @@ test = true
 sanitizers = true
 hints = [
   """
-Two ownership decisions: the sweep must free what the object OWNS
-(the name goes with the container — the demo's leak check counts the
-strings left behind), and sharing contents must not share the
-BUFFER: two owners of one allocation is a double free at sweep time.
+main gives a name to three objects and then collects them.
+Which memory does the sweep free for each object?
 """,
   """
-In the sweep: free(o->name) before free(o) — finalize, then release.
-heap_destroy already does it; the sweep must match.
+The sweep must free the name before it frees the object:
+  free(o->name);
+  free(o);
+heap_destroy already does this.
 """,
   """
-obj_share_name duplicates: allocate len+1 (CMETAL_MALLOC), copy, and
-free dst's OLD name only after the new allocation succeeded — a
-failed share leaves dst unchanged (tagged3's transition rule). The
-structural test pins a->name != b->name after sharing.
+obj_share_name must give dst its own copy. Allocate
+strlen(src->name) + 1 bytes with CMETAL_MALLOC and copy the
+name. Free the old name of dst only after the allocation
+succeeds, so that a failed call leaves dst unchanged.
 """,
 ]
 
 # ── 17: NaN Boxing ──────────────────────────────────────
 #
 # An IEEE-754 double whose exponent bits are all ones and whose
-# mantissa is nonzero is NaN — and the mantissa is free payload. One
-# 64-bit word can carry a full double OR a tagged value. The topic is
-# mask discipline: which bits mean what, on both sides of every
-# encode/decode pair.
+# mantissa is not zero is a NaN, and the mantissa can hold data. One
+# 64-bit word can therefore hold a double or a tagged value. The topic
+# is about masks: the function that encodes a value and the one that
+# decodes it must agree on the meaning of every bit.
 
 [[exercises]]
 name = "nanbox1"
@@ -1333,24 +1332,20 @@ test = true
 sanitizers = true
 hints = [
   """
-Two separate problems. First: 0.0/0.0 produces the quiet NaN — the
-exact pattern this BOX_MASK claims as boxed space, so an ordinary
-arithmetic result stops being a double. You do not own every NaN.
-Second: look at what box_bool(true) collides with.
+main classifies the result of 0.0 / 0.0. Compare the bits of
+that NaN with BOX_MASK. Then compare the value that
+box_bool(true) returns with NIL_VAL.
 """,
   """
-The boxed space must be a NaN subspace the canonical NaNs stay out
-of: set one MORE mantissa bit. BOX_MASK = QNAN | (1 << 50) — now
-(v & BOX_MASK) == BOX_MASK is false for the NaNs invalid operations
-produce, both signs included. (Payload PROPAGATION means crafted NaN
-payloads stay outside the representable domain — the header says so
-explicitly; scoping the claim is part of the technique.)
+BOX_MASK is the quiet NaN itself, so the NaN of an invalid
+operation looks like a boxed value. The boxed values need one
+more mantissa bit, which that NaN does not have:
+  #define BOX_MASK (QNAN | ((uint64_t)1 << 50))
 """,
   """
-box_bool should not build patterns arithmetically at all: return the
-named singletons (b ? TRUE_VAL : FALSE_VAL). The broken OR made
-false an unassigned pattern and true equal to NIL_VAL — the test
-pins all three singletons pairwise distinct.
+box_bool combines BOX_MASK with 0 or 1. The results are not
+FALSE_VAL and TRUE_VAL. Return the named values:
+  return b ? TRUE_VAL : FALSE_VAL;
 """,
 ]
 
@@ -1361,23 +1356,22 @@ test = true
 sanitizers = true
 hints = [
   """
-box_int(-5): what does (uint64_t)i do to a negative int32_t? Print
-the bits. Then look at where the tag field lives (bits 48-49) and
-what just flooded it. For value_equal, try 0.0 and -0.0: equal
-numbers, different bits.
+Print the bits of box_int(-5). What does the conversion
+(uint64_t)i do to a negative int32_t? Then compare the bits of
+0.0 and of -0.0.
 """,
   """
-Widening a signed integer sign-extends. Hop through (uint32_t)
-first: (uint64_t)(uint32_t)i is exactly 32 payload bits, zeros
-above. This is the general rule for packing: mask the payload to the
-bits you mean BEFORE placing it.
+The conversion of a negative int32_t to uint64_t sets bits 32
+to 63. Those bits include the tag. Convert to uint32_t first,
+so that only 32 bits remain:
+  (uint64_t)(uint32_t)i
 """,
   """
-value_equal needs a type dispatch: if both values are doubles,
-compare as_double(a) == as_double(b) — IEEE equality makes
-0.0 == -0.0 true and NaN != NaN false, both correct here. Everything
-else compares by bit identity. (This is why memcmp on structs with
-float fields is a bug, not an optimization.)
+value_equal must look at the types first. If both values are
+doubles, compare them as numbers:
+  if (is_double(a) && is_double(b))
+      return as_double(a) == as_double(b);
+Compare every other pair with a == b.
 """,
 ]
 
@@ -1388,33 +1382,28 @@ test = true
 sanitizers = true
 hints = [
   """
-Two masking mistakes, one per direction. Encoding: what does
-& 0xffffffff keep of a 64-bit address? Decoding: what is still set
-in the word as_ptr returns? The demo's crash is far from either —
-it dereferences the mangled pointer.
+Print the address that main boxes and the address that as_ptr
+returns. Which bits of the address does box_ptr keep? Which
+bits are set in the word that as_ptr returns?
 """,
   """
-box_ptr needs no cut at all: the contract covers addresses that fit
-in the low 48 bits (mainstream user-space today), the tag occupies
-the top bits, so PTR_TAG | (uintptr_t)p keeps the whole address. The
-synthetic-address test uses payload bits above 32 precisely to catch
-the truncation.
+box_ptr keeps only the low 32 bits of the address. The
+contract covers 48 bits, and the tag uses only the bits above
+them, so the function needs no mask:
+  return PTR_TAG | (uint64_t)(uintptr_t)p;
 """,
   """
-as_ptr must strip exactly what box_ptr added: (v & ~PTR_TAG). The
-pair is symmetric or it is wrong — a rule that holds for every
-encode/decode boundary, not just this one. And note is_ptr: sign bit
-plus quiet NaN alone is NOT enough (the hardware's negative NaN has
-both); bit 50 of BOX_MASK is what makes the pattern ours.
+as_ptr must remove the bits that box_ptr added:
+  return (void *)(uintptr_t)(v & ~PTR_TAG);
 """,
 ]
 
 # ── 18: Bytecode Dispatch ───────────────────────────────
 #
-# A dispatch loop over an instruction stream is a state machine over
-# untrusted input, and its stack is a bounded resource. Decode
-# defensively, refuse impossible operations, and keep jump tables in
-# sync with the index space — none of which the compiler checks.
+# A dispatch loop reads an instruction stream, which is input that can
+# be damaged, and its stack has a fixed size. The code must check what
+# it decodes, refuse the operations that cannot run, and keep a jump
+# table in step with its index. The compiler checks none of this.
 
 [[exercises]]
 name = "bytecode1"
@@ -1423,24 +1412,21 @@ test = true
 sanitizers = true
 hints = [
   """
-Three places trust the stream: the operand fetch (can the stream end
-between an opcode and its operand?), the constant index (who says
-it is inside the pool?), and the default case (is an unknown byte
-noise or corruption?). The error codes name each failure — the tests
-check for the SPECIFIC one.
+The program in main is one byte: OP_CONST. Which byte does
+run read as the index? Which value must run return for this
+program?
 """,
   """
-Before reading an operand byte: if (pc >= chunk->code_len) return
-ERR_TRUNCATED. After reading the index: if (idx >=
-chunk->const_count) return ERR_BAD_CONST. Bounds first, then use —
-the same shape as every network-parser check.
+Check that the code has one more byte before you read the
+index. Check the index after you read it:
+  if (pc >= chunk->code_len) return ERR_TRUNCATED;
+  uint8_t idx = chunk->code[pc++];
+  if (idx >= chunk->const_count) return ERR_BAD_CONST;
 """,
   """
-The default case returns ERR_BAD_OPCODE. Silently skipping unknown
-instructions turns one corrupt byte into an arbitrarily wrong
-execution — the truncated-stream test also shows why "run off the
-end and report no-halt" is not the same as detecting truncation
-where it happens.
+The default case skips a byte that is not an opcode, and the
+program goes on in a wrong state. Return ERR_BAD_OPCODE in
+that case.
 """,
 ]
 
@@ -1451,23 +1437,22 @@ test = true
 sanitizers = true
 hints = [
   """
-The stack has two failure ends: pop from empty (reads below the
-array, sp wraps to (size_t)-1) and push past STACK_MAX (writes past
-the end). Both are properties of the INPUT program, so both must
-become ERR_STACK — the current push/pop signatures cannot even say
-no.
+main runs OP_ADD on an empty stack. Which element does pop
+read? Which value does sp have after the call?
 """,
   """
-Make the helpers refusable: int push(stack, sp, v) returning -1 when
-*sp == STACK_MAX; int pop(stack, sp, double *out) returning -1 when
-*sp == 0. The popped value moves to an out-parameter so the return
-channel can carry the refusal.
+push and pop cannot report an error with their return types.
+Give each of them a status:
+  static int push(double *stack, size_t *sp, double v);
+  static int pop(double *stack, size_t *sp, double *out);
+push returns -1 when *sp == STACK_MAX. pop returns -1 when
+*sp == 0.
 """,
   """
-Every call site converts a refusal into ERR_STACK: OP_ADD pops b,
-pops a, pushes a+b — three checks. Note the boundary test: EXACTLY
-STACK_MAX pushes is legal; the 17th is not. Off-by-one lives at
-== STACK_MAX vs > STACK_MAX.
+Each call in run must check the status and return ERR_STACK
+on an error. OP_ADD pops two values and pushes one: that
+makes three checks. A program that pushes exactly STACK_MAX
+values is valid.
 """,
 ]
 
@@ -1479,32 +1464,27 @@ sanitizers = true
 flags = ["-std=gnu11", "-Wno-pedantic"]
 hints = [
   """
-Two bugs a switch would have caught. Run the mul test: 2 * 4 gives
--4 — which handler actually executed? Now trace OP_MUL (value 3)
-into dispatch_table[3] and read the table's order against the
-enum's. Then run 2 + 3 alone and watch it come back ERR_STACK.
+Run the test that computes 2 * 4. Which result does run
+return? Find the entry of OP_MUL in dispatch_table.
 """,
   """
-The table is positional: slot N must hold the handler for opcode N.
-The enum says OP_MUL = 3, OP_NEG = 4 — the table's last two entries
-are swapped. Fix the ORDER, not the enum.
+Entry i of the table must be the label for opcode i. OP_MUL
+is 3 and OP_NEG is 4, but the last two entries of the table
+are in the other order. Change the order of the table, not
+the enum.
 """,
   """
-Handlers do not "break": control leaves only via an explicit
-DISPATCH(). The add handler is missing its dispatch, so execution
-falls through into the multiply handler — a forgotten break in a
-switch, but with no -Wimplicit-fallthrough to warn. Every handler
-ends with DISPATCH() or a return.
+After the code of do_add, execution continues with the code
+of do_mul, because nothing jumps away. End the code of do_add
+with DISPATCH();
 """,
 ]
 
-# ── 19: Capstone — a binary format end to end ───────────
+# ── 19: Capstone: a binary format ───────────────────────
 #
-# The implementation track converges: a bytecode chunk crosses a file
-# boundary. Writing (the layout is the contract), validating (the
-# file's claims are claims), loading (own what you keep). Encodings,
-# overflow-safe bounds, ownership and the allocator seam, all in one
-# format.
+# The last topic of the implementation track writes a bytecode chunk
+# to a file, validates a file and loads it. It uses encodings, bounds
+# checks that cannot overflow, ownership and allocations that can fail.
 
 [[exercises]]
 name = "capstone1"
@@ -1513,22 +1493,17 @@ test = true
 sanitizers = true
 hints = [
   """
-Two independent bugs. Compare the layout table in the header with
-what the code writes, field by field: does 'needed' cover every row
-of the table? Does the const_count field contain what the table says
-it contains?
+Compare what chunk_write stores with the table of the format,
+field by field. Does needed count every row of the table?
 """,
   """
-needed = 8 + const_count * 8 + 4 + code_len — the check must cover
-the WHOLE write, including the code bytes the memcpy at the end
-emits. The golden-bytes test compares the output byte for byte, so
-any field written wrong shows up as a mismatch at its offset.
+needed must include the code:
+  size_t needed = 8 + c->const_count * 8 + 4 + c->code_len;
 """,
   """
-The const_count field is the number of CONSTANTS (elements), not of
-bytes: write_u16_le(buf + 6, (uint16_t)c->const_count). A length
-field that silently changes unit breaks every reader that honors the
-contract — state the unit, then honor it.
+The field const_count holds the number of constants, not the
+number of bytes that they take:
+  write_u16_le(buf + 6, (uint16_t)c->const_count);
 """,
 ]
 
@@ -1539,23 +1514,25 @@ test = true
 sanitizers = true
 hints = [
   """
-The file's header is the FILE's claim, not the truth. Three checks
-are missing: the magic, the version, and whether the declared counts
-actually fit in the buffer you were handed. Each has its own error
-code — the tests ask for the specific one.
+chunk_parse reads const_count and code_len from the file and
+uses them at once. What does the function know about the
+first six bytes of the file?
 """,
   """
-Magic: memcmp(buf, CHUNK_MAGIC, 4) != 0 -> ERR_BAD_MAGIC. Version:
-read_u16_le(buf + 4) != CHUNK_VERSION -> ERR_BAD_VERSION. An unknown
-version is a different layout, not a compatible one — misreading it
-as version 1 is corruption with extra steps.
+Check the first two fields:
+  if (memcmp(buf, CHUNK_MAGIC, 4) != 0) return ERR_BAD_MAGIC;
+  if (read_u16_le(buf + 4) != CHUNK_VERSION)
+      return ERR_BAD_VERSION;
 """,
   """
-Bounds, overflow-safe (the arena1 form at the file border): check
-const_count > (len - off) / 8 BEFORE advancing, then len - off < 4
-for the code_len field, then code_len > len - off. Compare against
-what remains — never compute off + count * 8 first, sums can wrap
-where subtractions (with off <= len established) cannot.
+Check each size against the bytes that remain, before you
+use it:
+  if ((size_t)const_count > (len - off) / 8) ...
+  if (len - off < 4) ...
+  if ((size_t)code_len > len - off) ...
+Each check returns ERR_TRUNCATED. The subtraction len - off
+cannot overflow, because off is never larger than len. A sum
+such as off + code_len can overflow where size_t has 32 bits.
 """,
 ]
 
@@ -1566,25 +1543,20 @@ test = true
 sanitizers = true
 hints = [
   """
-One mindset, two symptoms: the loader copies the constants but
-"borrows" the code from the buffer, and chunk_free — consistent with
-the borrow — frees only the constants. The contract says the chunk
-owns everything it keeps. Trash the buffer after loading (the
-independence test does) and watch which field changes.
+The second test loads a chunk and then overwrites the buffer.
+Which field of the Chunk changes? Where does that field
+point?
 """,
   """
-Copy the code like the constants: allocate code_len bytes through
-CMETAL_MALLOC, memcpy from buf + off. If that SECOND allocation
-fails, free the constants allocated before it, return ERR_ALLOC and
-leave the chunk untouched — error paths unwind what already
-succeeded (tagged3's rule at a file border). And allocate only when
-the length is greater than zero: malloc(0) may return NULL without
-meaning failure, and an empty chunk is a valid file.
+Copy the code like the constants. Allocate code_len bytes
+with CMETAL_MALLOC and copy them from buf + off. Allocate only
+when code_len is greater than 0, because malloc(0) can return
+NULL without an error. If this allocation fails, free consts,
+return ERR_ALLOC and leave *out unchanged.
 """,
   """
-chunk_free releases both: free(c->consts); free(c->code). What load
-acquires, free releases — the demo's leak check counts every code
-buffer left behind, and the use-after-free it shows first is the
-borrow being read after free(buf).
+chunk_free must free both allocations:
+  free(c->consts);
+  free(c->code);
 """,
 ]

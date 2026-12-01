@@ -32,12 +32,25 @@ static int cmetal_tests_failed = 0;
 /* Define a test function */
 #define TEST(name) static void name(void)
 
-/* Run a test and track results */
+/* A test can arm the injectable allocator of cmetal_alloc.h and then
+ * fail before the allocation happens. RUN_TEST disarms it after each
+ * test, so that one failing test does not make the next one fail. */
+#ifdef CMETAL_ALLOC_INJECTABLE
+#define CMETAL_TEST_CLEANUP() cmetal_alloc_reset()
+#else
+#define CMETAL_TEST_CLEANUP() ((void)0)
+#endif
+
+/* Run a test and track results. The name is flushed before the
+ * test runs: if the test crashes, the output still says which
+ * test it was, also when stdout is a pipe or a file. */
 #define RUN_TEST(name) do {                                         \
     cmetal_tests_run++;                                             \
     int _prev_failed = cmetal_tests_failed;                         \
     printf("  test %-40s ", #name);                                 \
+    fflush(stdout);                                                 \
     name();                                                         \
+    CMETAL_TEST_CLEANUP();                                          \
     if (cmetal_tests_failed == _prev_failed) {                      \
         cmetal_tests_passed++;                                      \
         printf("ok\n");                                             \

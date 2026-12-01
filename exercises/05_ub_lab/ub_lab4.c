@@ -1,24 +1,21 @@
-// ub_lab4.c - Signed integer overflow in multiplication
+// ub_lab4.c - Undefined behavior lab 4
 //
-// Signed integer overflow is UNDEFINED BEHAVIOR in C. A factorial function
-// using `int` will overflow silently for moderately large inputs (13! on
-// 32-bit int). The result is UB, not just a wrong answer -- the compiler
-// is free to assume it never happens.
+// factorial stores n! in *result and returns 0. It returns
+// -1 when n is negative or when n! does not fit in an int.
 //
-// Fix: check for overflow before each multiplication, and return an error
-// code when the result would exceed INT_MAX.
+// main may appear to work. Some tests may fail.
+//
+// TODO: fix factorial.
 
 #include <stdio.h>
 #include <limits.h>
 
-// Computes n! and stores the result in *result.
-// Returns 0 on success, -1 on overflow.
-//
-// BUG: For n >= 13 (on 32-bit int), the multiplication overflows,
-// which is undefined behavior. The function never returns -1 because
-// it doesn't actually check for overflow before multiplying.
-// TODO: Before each multiplication, check whether multiplying would
-// exceed INT_MAX. If so, return -1 without performing the multiply.
+/* The tests assume a 32-bit int: 12! fits and 13! does not. */
+_Static_assert(INT_MAX == 2147483647,
+               "ub_lab4 assumes a 32-bit int");
+
+// factorial stores n! in *result and returns 0. It returns
+// -1 if n < 0 or if n! does not fit in an int.
 int factorial(int n, int *result) {
     if (n < 0) {
         return -1;
@@ -26,7 +23,6 @@ int factorial(int n, int *result) {
 
     int fact = 1;
     for (int i = 2; i <= n; i++) {
-        /* BUG: this can overflow for large i, which is UB */
         fact *= i;
     }
 
@@ -34,7 +30,6 @@ int factorial(int n, int *result) {
     return 0;
 }
 
-#ifndef TEST
 int main(void) {
     for (int i = 0; i <= 15; i++) {
         int result;
@@ -46,56 +41,3 @@ int main(void) {
     }
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_zero) {
-    int result;
-    ASSERT_EQ(factorial(0, &result), 0);
-    ASSERT_EQ(result, 1);
-}
-
-TEST(test_one) {
-    int result;
-    ASSERT_EQ(factorial(1, &result), 0);
-    ASSERT_EQ(result, 1);
-}
-
-TEST(test_small_values) {
-    int result;
-    ASSERT_EQ(factorial(5, &result), 0);
-    ASSERT_EQ(result, 120);
-
-    ASSERT_EQ(factorial(6, &result), 0);
-    ASSERT_EQ(result, 720);
-}
-
-TEST(test_twelve) {
-    /* 12! = 479001600, fits in 32-bit int */
-    int result;
-    ASSERT_EQ(factorial(12, &result), 0);
-    ASSERT_EQ(result, 479001600);
-}
-
-TEST(test_overflow_detected) {
-    /* 13! = 6227020800, does NOT fit in 32-bit int */
-    int result;
-    ASSERT_EQ(factorial(13, &result), -1);
-    ASSERT_EQ(factorial(20, &result), -1);
-}
-
-TEST(test_negative_input) {
-    int result;
-    ASSERT_EQ(factorial(-1, &result), -1);
-}
-
-int main(void) {
-    RUN_TEST(test_zero);
-    RUN_TEST(test_one);
-    RUN_TEST(test_small_values);
-    RUN_TEST(test_twelve);
-    RUN_TEST(test_overflow_detected);
-    RUN_TEST(test_negative_input);
-    TEST_REPORT();
-}
-#endif

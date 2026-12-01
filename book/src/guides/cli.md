@@ -1,18 +1,17 @@
-# The CLI, subcommand by subcommand
+# The CLI
 
-Running `cmetal` with no arguments starts [watch mode](watch-mode.md). The
-subcommands below do one thing and exit — handy for scripting, for jumping to a
-specific exercise, or for checking progress without entering the loop.
+`cmetal` without arguments starts [watch mode](watch-mode.md). Each subcommand
+on this page does one action and exits.
 
-Wherever a subcommand takes `<name>`, it can be omitted to mean the
-current exercise — `run`, `hint`, `solution` and `diff` all accept it.
+`run`, `hint`, `solution` and `diff` take the name of an exercise. Without a
+name they use the current exercise.
 
 ## `cmetal init [dir]`
 
-Create a self-contained workspace from the curriculum embedded in the
-binary — no git clone needed. With no argument it creates
-`./cmetal-workspace`. The target must be a new or empty directory:
-`init` refuses to touch a directory that already has content.
+Creates a workspace from the curriculum inside the binary. It does not need a
+git clone. Without an argument it creates `./cmetal-workspace`. The target
+must be a new or an empty directory: `init` does not write into a directory
+that has content.
 
 ```bash
 cmetal init my-cmetal-course
@@ -22,19 +21,17 @@ cmetal
 
 ## `cmetal run <name>`
 
-Compile, run, and verify a single exercise, print the result, and exit.
+Compiles, runs and verifies one exercise, prints the result and exits.
 
 ```bash
 cmetal run pointers1
 cmetal run bitwise2 --compiler clang
 ```
 
-Useful when you want to check one exercise without the watch loop taking over.
-
 ## `cmetal hint <name> [--level N]`
 
-Print the exercise's hints. With no `--level`, prints the first; `--level N`
-prints the first `N`. Hints go from gentlest to near-answer — see
+Prints the hints of an exercise. Without `--level` it prints the first hint.
+`--level N` prints the first `N` hints. See
 [Hints and solutions](hints-and-solutions.md).
 
 ```bash
@@ -44,9 +41,8 @@ cmetal hint pointers1 --level 3
 
 ## `cmetal solution <name>`
 
-Reveal the official solution for an exercise you've already solved. Solutions
-are stored obfuscated and unlock only once earned, so this works only after the
-exercise passes.
+Shows the official solution of an exercise. It works only for an exercise
+that you solved.
 
 ```bash
 cmetal solution pointers2
@@ -54,9 +50,9 @@ cmetal solution pointers2
 
 ## `cmetal diff <name>`
 
-Show how your working copy differs from the pristine exercise, as a
-unified diff. Useful after `cmetal update` reports that an exercise
-changed upstream while you had edits.
+Shows the differences between your working copy and the pristine exercise, as
+a unified diff. Use it after `cmetal update` reports that an exercise changed
+while you had edits.
 
 ```bash
 cmetal diff pointers1
@@ -64,9 +60,9 @@ cmetal diff pointers1
 
 ## `cmetal list`
 
-List every exercise with its status — solved, pending, or skipped (e.g.
-"requires gcc" for a [compiler-restricted](choosing-a-compiler.md) exercise
-under the wrong compiler). This is the map of where you are.
+Lists every exercise with its status: solved, pending or skipped. A skipped
+exercise needs [another compiler](choosing-a-compiler.md), and the list shows
+it as "requires gcc" or "requires clang".
 
 ```bash
 cmetal list
@@ -74,9 +70,8 @@ cmetal list
 
 ## `cmetal verify`
 
-Run the full verification pipeline across **all** exercises and report. This is
-the same check CI runs; use it to confirm a clean toolchain or after changing
-compilers.
+Verifies all the exercises and reports the results. Use it to check your
+toolchain, or after you change the compiler.
 
 ```bash
 cmetal verify
@@ -85,13 +80,18 @@ cmetal verify --compiler clang
 
 ## `cmetal update`
 
-Bring an [init-created](#cmetal-init-dir) workspace up to date with the
-curriculum embedded in the binary (upgrade the binary first: that is how
-new exercises arrive). Your work is safe: working copies you edited are
-never overwritten — if their exercise changed upstream, update says so
-and points you at `cmetal diff`/`cmetal reset` — while copies you never
-touched are refreshed automatically. Interrupted updates are recovered
-on the next run. In a git checkout, use `git pull` instead.
+Updates a workspace that `cmetal init` created to the curriculum inside the
+binary. Upgrade the binary first: new exercises come with a new binary.
+
+`update` never overwrites a working copy that you edited. It replaces the
+copies that you did not touch. It keeps the copies that you edited, lists
+them, and names `cmetal diff` and `cmetal reset` for each. It also lists the
+exercises whose tests changed. If an update is interrupted, the next
+`cmetal update` repairs the workspace.
+
+[Exercises from earlier versions](your-own-tests.md#exercises-from-earlier-versions)
+describes how cmetal checks the copies that it keeps. In a git checkout, use
+`git pull`.
 
 ```bash
 cmetal update
@@ -99,33 +99,33 @@ cmetal update
 
 ## `cmetal reset [name]`
 
-With a name: restore that one exercise's working copy to the pristine
-version and mark it pending again — other progress is kept. Without:
-clear ALL progress and restore every pristine exercise into
-`my_exercises/`. Either way, reset asks for confirmation before
-discarding work you have edited (`--force` skips the prompt). Nothing
-outside the cmetal workspace is touched.
+With a name, `reset` restores the working copy of that exercise to the
+pristine version and marks the exercise as pending. It keeps the rest of your
+progress. Without a name, it clears all the progress and restores every
+exercise in `my_exercises/`.
+
+`reset` asks for confirmation before it discards a file that you edited.
+`--force` skips the question. `reset` does not change anything outside the
+workspace.
 
 ```bash
-cmetal reset pointers1   # redo one exercise
-cmetal reset             # start over completely
+cmetal reset pointers1   # do one exercise again
+cmetal reset             # start the course again
 ```
 
 ## `--compiler <gcc|clang>`
 
-A global flag, accepted by watch mode and the single-exercise subcommands, that
-selects the toolchain for the session. Defaults to gcc. See
+This option selects the compiler. Watch mode and the subcommands that compile
+accept it. The default is gcc. See
 [Choosing a compiler](choosing-a-compiler.md).
 
-## Interactive keys (watch mode)
+## Keys in watch mode
 
-Inside watch mode, these keys drive the loop:
-
-| Key | Action                        |
-|-----|-------------------------------|
-| `n` | Next exercise                 |
-| `p` | Previous exercise             |
-| `h` | Show hint (additive)          |
-| `l` | List all exercises            |
-| `r` | Re-run current exercise       |
-| `q` | Quit                          |
+| Key | Action                          |
+|-----|---------------------------------|
+| `n` | Next exercise                   |
+| `p` | Previous exercise               |
+| `h` | Show the next hint              |
+| `l` | List all exercises              |
+| `r` | Run the current exercise again  |
+| `q` | Quit                            |

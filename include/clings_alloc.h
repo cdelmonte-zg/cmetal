@@ -9,7 +9,7 @@
 
 #define CLINGS_MALLOC  CMETAL_MALLOC
 #define CLINGS_REALLOC CMETAL_REALLOC
-#ifdef TEST
+#if defined(TEST) || defined(CMETAL_TESTING)
 #define clings_fail_next_alloc cmetal_fail_next_alloc
 #define clings_alloc_reset     cmetal_alloc_reset
 #endif

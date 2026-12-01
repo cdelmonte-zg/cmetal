@@ -63,6 +63,13 @@ impl ExerciseInfo {
     pub fn rel_path(&self) -> std::path::PathBuf {
         Path::new(&self.dir).join(format!("{}.c", self.name))
     }
+
+    /// Path of the tests that cmetal ships for this exercise, relative
+    /// to the pristine `exercises/` root. The file sits next to the
+    /// pristine exercise and is never copied into `my_exercises/`.
+    pub fn test_rel_path(&self) -> std::path::PathBuf {
+        Path::new(&self.dir).join(format!("{}_test.c", self.name))
+    }
 }
 
 impl ExerciseInfo {

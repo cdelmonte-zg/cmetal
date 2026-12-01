@@ -1,25 +1,23 @@
-// tagged4.c - A header struct as the first member: polymorphism in C
+// tagged4.c - Structs with a common header
 //
-// The other way to do variants (besides the tagged union): give every
-// concrete struct a common HEADER as its FIRST member. C11 guarantees
-// there is no padding before a struct's first member (6.7.2.1p15): a
-// pointer to the struct and a pointer to its first member are the same
-// address, so upcasting a Paragraph* to Node* is well-defined — AS LONG
-// AS the header really is first. That single word, "first", is the
-// entire contract of this idiom.
+// Paragraph and Image are two kinds of node. Each struct
+// contains a Node, which holds the type of the node. The
+// functions take a Node * and convert it to a Paragraph * or
+// to an Image *, according to the type.
 //
-// (Editorial note: heterogeneous nodes behind a common header are any
-// document tree, scene graph or plugin registry — CPython's PyObject
-// and the sockaddr family work exactly like this. So does an
-// interpreter's object header, but nothing here requires one.)
+// Document trees, scene graphs and plugin registries use
+// this layout. So do struct sockaddr and the object header
+// of CPython.
 //
-// Two bugs:
-//   1. Image declares its header LAST, with a comment claiming the
-//      order doesn't matter. With the header at a nonzero offset,
-//      (Node *)img reads pixel counts as a type tag;
-//   2. node_text_length dispatches on the tag correctly but then
-//      downcasts to the WRONG concrete type (copy-paste), reading an
-//      Image as if it were a Paragraph.
+// paragraph_new and image_new create a node. node_type
+// returns the type of a node. node_text_length returns the
+// length of the text of a paragraph, and 0 for an image.
+// image_width returns the width of an image, and -1 for a
+// paragraph. node_free frees a node.
+//
+// Two tests fail.
+//
+// TODO: fix the definition of Image and node_text_length.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,26 +28,25 @@ typedef enum {
     NODE_IMAGE,
 } NodeType;
 
-// The common header: every concrete node embeds this as its FIRST member.
+// Node is the common header. Every kind of node contains a
+// Node.
 typedef struct {
     NodeType type;
 } Node;
 
 typedef struct {
-    Node base; /* first member: (Node *)&p and &p.base are the same */
-    char *text; /* owned */
+    Node base;
+    char *text; /* The paragraph owns this string. */
 } Paragraph;
 
 typedef struct {
     int width;
     int height;
-    // BUG: "the position of the header doesn't matter" — it does. It
-    // is the only thing that makes (Node *)img valid: the header must
-    // come FIRST.
     Node base;
 } Image;
 
-// Allocates a paragraph owning a copy of text; NULL on failure.
+// paragraph_new creates a paragraph that owns a copy of
+// text. It returns NULL if an allocation fails.
 Node *paragraph_new(const char *text) {
     Paragraph *p = malloc(sizeof(Paragraph));
     if (!p) {
@@ -66,7 +63,8 @@ Node *paragraph_new(const char *text) {
     return (Node *)p;
 }
 
-// Allocates an image node; NULL on failure.
+// image_new creates an image node. It returns NULL if the
+// allocation fails.
 Node *image_new(int width, int height) {
     Image *img = malloc(sizeof(Image));
     if (!img) {
@@ -78,28 +76,34 @@ Node *image_new(int width, int height) {
     return (Node *)img;
 }
 
+// node_type returns the type of n.
 NodeType node_type(const Node *n) {
     return n->type;
 }
 
-// Text length of the node: paragraphs report their text, images 0.
+// node_text_length returns the length of the text of a
+// paragraph. It returns 0 for an image.
 size_t node_text_length(const Node *n) {
     switch (n->type) {
     case NODE_PARAGRAPH:
         return strlen(((const Paragraph *)n)->text);
     case NODE_IMAGE:
-        // BUG: copy-paste — an Image has no text member; this reads
-        // pixel counts as a char pointer and calls strlen on it.
         return strlen(((const Paragraph *)n)->text);
     }
     return 0;
 }
 
+// image_width returns the width of an image. It returns -1
+// if n is not an image.
 int image_width(const Node *n) {
-    return n->type == NODE_IMAGE ? ((const Image *)n)->width : -1;
+    if (n->type != NODE_IMAGE) {
+        return -1;
+    }
+    return ((const Image *)n)->width;
 }
 
-// Releases the node and everything it owns.
+// node_free frees n and the memory that n owns. n can be
+// NULL.
 void node_free(Node *n) {
     if (!n) {
         return;
@@ -114,7 +118,6 @@ void node_free(Node *n) {
     free(n);
 }
 
-#ifndef TEST
 int main(void) {
     Node *nodes[2];
     nodes[0] = paragraph_new("hello, world");
@@ -124,8 +127,8 @@ int main(void) {
     }
 
     for (int i = 0; i < 2; i++) {
-        printf("node %d: type=%d text_length=%zu\n", i, node_type(nodes[i]),
-               node_text_length(nodes[i]));
+        printf("node %d: type=%d text_length=%zu\n", i,
+               node_type(nodes[i]), node_text_length(nodes[i]));
     }
     printf("image width: %d\n", image_width(nodes[1]));
 
@@ -133,46 +136,3 @@ int main(void) {
     node_free(nodes[1]);
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_upcast_preserves_the_tag) {
-    Node *p = paragraph_new("x");
-    Node *img = image_new(640, 480);
-    ASSERT(p != NULL);
-    ASSERT(img != NULL);
-    ASSERT_EQ(node_type(p), NODE_PARAGRAPH);
-    /* With the header anywhere but FIRST, this reads 640, not the tag. */
-    ASSERT_EQ(node_type(img), NODE_IMAGE);
-    node_free(p);
-    node_free(img);
-}
-
-TEST(test_downcast_roundtrip) {
-    Node *n = paragraph_new("through the base and back");
-    ASSERT(n != NULL);
-    Paragraph *p = (Paragraph *)n;
-    ASSERT_STR_EQ(p->text, "through the base and back");
-    node_free(n);
-}
-
-TEST(test_dispatch_uses_the_right_type) {
-    Node *p = paragraph_new("hello");
-    Node *img = image_new(2, 3);
-    ASSERT(p != NULL);
-    ASSERT(img != NULL);
-    ASSERT_EQ(node_text_length(p), 5u);
-    ASSERT_EQ(node_text_length(img), 0u); /* an image has no text */
-    ASSERT_EQ(image_width(img), 2);
-    ASSERT_EQ(image_width(p), -1);
-    node_free(p);
-    node_free(img);
-}
-
-int main(void) {
-    RUN_TEST(test_upcast_preserves_the_tag);
-    RUN_TEST(test_downcast_roundtrip);
-    RUN_TEST(test_dispatch_uses_the_right_type);
-    TEST_REPORT();
-}
-#endif

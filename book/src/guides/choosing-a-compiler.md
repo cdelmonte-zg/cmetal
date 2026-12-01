@@ -1,50 +1,45 @@
 # Choosing a compiler
 
-cmetal compiles the exercises with your real system toolchain — gcc or clang —
-not a bundled or emulated one. Which compiler you use is a genuine part of the
-lesson: the two disagree, on purpose, about some of these bugs.
+cmetal compiles the exercises with the gcc or the clang of your system. It
+does not bundle a compiler.
 
-## Picking one
+## Selecting a compiler
 
-By default cmetal uses gcc. Pick the other at startup:
+cmetal uses gcc by default. To use clang:
 
 ```bash
 cmetal --compiler clang
 ```
 
-The choice applies to every exercise for that session and is shown on the
-welcome screen and in the watch header, so you always know which compiler's
-diagnostics you're reading. The single-exercise subcommands take it too:
+The choice applies to every exercise of that session. The welcome screen and
+the header of watch mode show the compiler in use. The subcommands accept the
+same option:
 
 ```bash
 cmetal run bitwise2 --compiler clang
 cmetal verify --compiler clang
 ```
 
-## Why the compiler matters
+## Differences between the compilers
 
-Advanced C is partly a conversation with a specific compiler. gcc and clang
-issue different warnings, phrase the same error differently, and — critically
-for a learning tool — some bugs are only *diagnosed* by one of them. An
-exercise whose whole point is a gcc-specific `-W...` warning would compile
-cleanly under clang and pass without teaching anything.
+gcc and clang report different warnings, and they word the same error
+differently. Some defects are reported by one of them only. An exercise that
+depends on a warning of gcc compiles without errors with clang, so it would
+pass there without a fix.
 
-## Compiler-restricted exercises
+## Exercises for one compiler
 
-To avoid that hollow pass, an exercise can declare which compilers can actually
-detect its bug, via `compilers = [...]` in `info.toml`. When you run cmetal with
-a compiler that isn't in the list, that exercise is **skipped** rather than
-shown as solved — it appears as "requires gcc" (or clang) in
-[`cmetal list`](cli.md).
+For that reason an exercise can declare which compilers detect its defect,
+with `compilers = [...]` in `info.toml`. When you run cmetal with a compiler
+that is not in the list, cmetal skips the exercise and does not count it as
+solved. [`cmetal list`](cli.md) shows it as "requires gcc" or "requires
+clang".
 
-This keeps the invariant honest: an exercise only counts as passed on a
-compiler that could have failed it. The mechanism is described from the
-author's side in [Anatomy of an exercise](../reference/anatomy.md) and
-[How verification works](../reference/how-it-works.md).
+[Anatomy of an exercise](../reference/anatomy.md) and
+[How verification works](../reference/how-it-works.md) describe this setting
+for authors of exercises.
 
-## Which should you use?
+## Which compiler to use
 
-Either. If you're learning C for a codebase that standardises on one of them,
-match it. Otherwise, work through once with gcc and once with clang — reading
-how each describes the same class of bug is itself worth doing. Both must have
-C11 support (any reasonably recent version does).
+Both work. If you learn C for a codebase that uses one of them, use that one.
+Both need C11 support, which every recent version has.

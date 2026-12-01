@@ -17,3 +17,6 @@ __pycache__/
 
 # local assistant settings, never to be committed
 .claude/
+
+# Local working notes
+REWORK_TODO.md

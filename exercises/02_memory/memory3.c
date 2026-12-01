@@ -1,19 +1,21 @@
-// memory3.c - Ownership-destroying functions and the double pointer
+// memory3.c - Destroy functions and the double pointer
 //
-// This program implements a 2D matrix using dynamically allocated arrays.
+// Matrix is a 2D array of int. Each row is a separate
+// allocation.
 //
-// matrix_destroy takes a Matrix ** — a pointer to the CALLER's pointer —
-// so that, besides freeing everything, it can set the caller's pointer
-// to NULL. A destroy function that takes a plain Matrix * can free the
-// memory, but it leaves the caller holding a dangling pointer; nulling
-// fields inside a struct that is itself about to be freed helps nobody.
-// After matrix_destroy(&m), m is NULL, and a second matrix_destroy(&m)
-// is a harmless no-op instead of a double free.
+// The contract of matrix_destroy changes in this exercise:
 //
-// Bugs to fix: matrix_destroy leaks every row (only the row-pointer
-// array is freed), and its contract is wrong — it takes Matrix *, so
-// it CANNOT null the caller's pointer, which stays dangling, and a
-// second call double-frees. Part of the fix is changing the signature.
+//     void matrix_destroy(Matrix **m);
+//
+// matrix_destroy frees the matrix and sets the caller's
+// pointer to NULL. After matrix_destroy(&m), m is NULL. A
+// second matrix_destroy(&m) does nothing, and
+// matrix_destroy(NULL) does nothing.
+//
+// The file does not compile: main and the tests already call
+// the new contract.
+//
+// TODO: fix matrix_destroy.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +26,10 @@ typedef struct {
     int cols;
 } Matrix;
 
+// matrix_create creates a matrix of rows x cols cells, all
+// set to 0. It returns NULL if an allocation fails. A matrix
+// can have 0 rows. With 1 row or more, cols must be at least
+// 1.
 Matrix *matrix_create(int rows, int cols) {
     Matrix *m = malloc(sizeof(Matrix));
     if (!m) return NULL;
@@ -59,12 +65,16 @@ Matrix *matrix_create(int rows, int cols) {
     return m;
 }
 
+// matrix_set sets the cell (r, c) to val. It does nothing if
+// (r, c) is out of range.
 void matrix_set(Matrix *m, int r, int c, int val) {
     if (r >= 0 && r < m->rows && c >= 0 && c < m->cols) {
         m->data[r][c] = val;
     }
 }
 
+// matrix_get returns the cell (r, c). It returns -1 if
+// (r, c) is out of range.
 int matrix_get(const Matrix *m, int r, int c) {
     if (r >= 0 && r < m->rows && c >= 0 && c < m->cols) {
         return m->data[r][c];
@@ -72,26 +82,13 @@ int matrix_get(const Matrix *m, int r, int c) {
     return -1;
 }
 
-// TODO: change the contract to
-//     void matrix_destroy(Matrix **m);
-// then free every row, the row-pointer array, and *m itself, and
-// finally set *m = NULL. Note: a changed signature ripples to every
-// call site — the demo and the tests below already call
-// matrix_destroy(&m), so this file won't even compile until the
-// function catches up with its callers.
+// The contract of matrix_destroy is at the top of the file.
 void matrix_destroy(Matrix *m) {
     if (!m) return;
-    // BUG: This only frees the array of row pointers, but not the
-    // individual row arrays! Each m->data[i] was allocated with
-    // malloc and needs its own free().
     free(m->data);
     free(m);
-    // BUG: The caller's pointer still holds the freed address, and
-    // through a Matrix * this function has no way to fix that — only
-    // a Matrix ** lets it reach the caller's pointer and null it.
 }
 
-#ifndef TEST
 int main(void) {
     Matrix *m = matrix_create(3, 3);
     if (!m) {
@@ -112,75 +109,7 @@ int main(void) {
     }
 
     matrix_destroy(&m);
-    printf("After destroy, m is %s\n", m == NULL ? "NULL" : "dangling!");
+    printf("After destroy, m is %s\n",
+           m == NULL ? "NULL" : "not NULL");
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_create) {
-    Matrix *m = matrix_create(3, 3);
-    ASSERT(m != NULL);
-    ASSERT(m->data != NULL);
-    ASSERT_EQ(m->rows, 3);
-    ASSERT_EQ(m->cols, 3);
-    matrix_destroy(&m);
-}
-
-TEST(test_set_and_get) {
-    Matrix *m = matrix_create(3, 3);
-    matrix_set(m, 0, 0, 1);
-    matrix_set(m, 1, 1, 5);
-    matrix_set(m, 2, 2, 9);
-    ASSERT_EQ(matrix_get(m, 0, 0), 1);
-    ASSERT_EQ(matrix_get(m, 1, 1), 5);
-    ASSERT_EQ(matrix_get(m, 2, 2), 9);
-    // Unset cells should be zero-initialized
-    ASSERT_EQ(matrix_get(m, 0, 1), 0);
-    ASSERT_EQ(matrix_get(m, 1, 0), 0);
-    matrix_destroy(&m);
-}
-
-TEST(test_bounds_check) {
-    Matrix *m = matrix_create(3, 3);
-    ASSERT_EQ(matrix_get(m, -1, 0), -1);
-    ASSERT_EQ(matrix_get(m, 0, -1), -1);
-    ASSERT_EQ(matrix_get(m, 3, 0), -1);
-    ASSERT_EQ(matrix_get(m, 0, 3), -1);
-    matrix_destroy(&m);
-}
-
-TEST(test_empty_matrix) {
-    Matrix *m = matrix_create(0, 0);
-    ASSERT(m != NULL);
-    ASSERT_EQ(m->rows, 0);
-    ASSERT_EQ(m->data, NULL);
-    matrix_destroy(&m);
-}
-
-TEST(test_destroy_nulls_caller_pointer) {
-    Matrix *m = matrix_create(2, 2);
-    ASSERT(m != NULL);
-    matrix_destroy(&m);
-    ASSERT(m == NULL);
-}
-
-TEST(test_double_destroy_is_safe) {
-    Matrix *m = matrix_create(2, 2);
-    ASSERT(m != NULL);
-    matrix_destroy(&m);
-    matrix_destroy(&m);  /* *m is NULL now: must be a no-op */
-    ASSERT(m == NULL);
-    matrix_destroy(NULL);  /* a NULL handle must also be safe */
-}
-
-int main(void) {
-    RUN_TEST(test_create);
-    RUN_TEST(test_set_and_get);
-    RUN_TEST(test_bounds_check);
-    RUN_TEST(test_empty_matrix);
-    RUN_TEST(test_destroy_nulls_caller_pointer);
-    RUN_TEST(test_double_destroy_is_safe);
-    TEST_REPORT();
-}
-#endif

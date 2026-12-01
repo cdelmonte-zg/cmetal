@@ -1,25 +1,28 @@
-// gc1.c - Mark: reachability is transitive, and graphs have cycles
+// gc1.c - The mark phase
 //
-// When objects reference each other freely — caches with
-// cross-references, documents with internal links, social graphs —
-// ownership stops forming a tree and free() has no single owner to
-// belong to. Tracing collection replaces the question "who frees
-// this?" with "is this still REACHABLE from a root?".
+// A Heap keeps a list of all its objects and a set of roots.
+// An object can refer to up to 4 other objects. An object is
+// reachable if it is a root, or if a reachable object refers
+// to it. gc_collect frees every object that is not
+// reachable. It works in two phases. The mark phase sets the
+// marked flag of every reachable object. The sweep phase
+// frees the objects that are not marked.
 //
-// The mark phase answers it: start from the roots and flag everything
-// you can walk to. Two properties carry it, and this mark breaks both:
-//   1. reachability is TRANSITIVE over every reference — this mark
-//      follows only the FIRST reference of each object, so a root's
-//      second child is swept while still in use;
-//   2. object graphs have CYCLES — this mark has no visited check, so
-//      two objects referencing each other recurse until the stack
-//      dies. The marked flag IS the visited check: it just has to be
-//      honored.
+// The mark phase is a traversal of a graph. Dependency
+// resolvers, link checkers and tools that look for unused
+// resources use the same traversal.
 //
-// (Editorial note: mark is plain graph traversal with a visited set —
-// the same walk you'd write for dependency resolution or reference
-// auditing. Interpreters trace their heaps this way, but nothing here
-// requires one.)
+// The contract of gc_collect:
+// - After gc_collect, the heap holds every reachable object
+//   and no other object.
+// - The references between objects can form a cycle.
+//   gc_collect returns in that case too.
+//
+// The sweep phase is correct.
+//
+// main may crash. The tests may crash.
+//
+// TODO: fix mark.
 
 #include <stdio.h>
 #include <stdbool.h>
@@ -32,7 +35,7 @@
 
 typedef struct Obj Obj;
 struct Obj {
-    Obj *next; /* every allocated object, for the sweep */
+    Obj *next; /* the next object in the list of all objects */
     bool marked;
     Obj *refs[MAX_REFS];
     size_t ref_count;
@@ -43,16 +46,18 @@ typedef struct {
     Obj *all;
     Obj *roots[MAX_ROOTS];
     size_t root_count;
-    size_t live; /* maintained by heap_new and the sweep */
+    size_t live; /* the number of objects in the heap */
 } Heap;
 
+// heap_init makes h an empty heap.
 void heap_init(Heap *h) {
     h->all = NULL;
     h->root_count = 0;
     h->live = 0;
 }
 
-// Allocates an object into the heap. NULL if allocation fails.
+// heap_new allocates an object and adds it to the heap. It
+// returns NULL if the allocation fails.
 Obj *heap_new(Heap *h, int id) {
     Obj *o = CMETAL_MALLOC(sizeof(Obj));
     if (!o) {
@@ -67,7 +72,8 @@ Obj *heap_new(Heap *h, int id) {
     return o;
 }
 
-// Registers a root. Returns 0, or -1 if the root set is full.
+// heap_add_root adds o to the roots. It returns 0, or -1 if
+// the heap already has MAX_ROOTS roots.
 int heap_add_root(Heap *h, Obj *o) {
     if (h->root_count == MAX_ROOTS) {
         return -1;
@@ -76,6 +82,7 @@ int heap_add_root(Heap *h, Obj *o) {
     return 0;
 }
 
+// heap_remove_root removes o from the roots.
 void heap_remove_root(Heap *h, Obj *o) {
     for (size_t i = 0; i < h->root_count; i++) {
         if (h->roots[i] == o) {
@@ -85,7 +92,9 @@ void heap_remove_root(Heap *h, Obj *o) {
     }
 }
 
-// Records a reference from `from` to `to`. Returns 0, or -1 if full.
+// obj_add_ref adds a reference from the object from to the
+// object to. It returns 0, or -1 if from already has
+// MAX_REFS references.
 int obj_add_ref(Obj *from, Obj *to) {
     if (from->ref_count == MAX_REFS) {
         return -1;
@@ -94,19 +103,16 @@ int obj_add_ref(Obj *from, Obj *to) {
     return 0;
 }
 
+// mark sets the marked flag of o and of every object that is
+// reachable from o.
 static void mark(Obj *o) {
-    // BUG: no visited check — in a cycle this recursion never ends
-    // (the marked flag is sitting right there, unused as a guard).
     o->marked = true;
-    // BUG: only the FIRST reference is followed; reachability is
-    // transitive over ALL of them.
     if (o->ref_count > 0) {
         mark(o->refs[0]);
     }
 }
 
-// Mark from the roots, then sweep everything unmarked. (The sweep is
-// correct: it unlinks as it frees, using a pointer-to-pointer walk.)
+// The contract of gc_collect is at the top of the file.
 void gc_collect(Heap *h) {
     for (Obj *o = h->all; o; o = o->next) {
         o->marked = false;
@@ -127,7 +133,7 @@ void gc_collect(Heap *h) {
     }
 }
 
-// Frees every object, reachable or not.
+// heap_destroy frees every object of the heap.
 void heap_destroy(Heap *h) {
     Obj *o = h->all;
     while (o) {
@@ -138,13 +144,12 @@ void heap_destroy(Heap *h) {
     heap_init(h);
 }
 
-#ifndef TEST
 int main(void) {
     Heap h;
     heap_init(&h);
 
-    // A root holding TWO children, and a pair of objects that
-    // reference each other (a cycle) — both everyday graph shapes.
+    // root refers to two objects. a and b refer to each
+    // other.
     Obj *root = heap_new(&h, 1);
     Obj *left = heap_new(&h, 2);
     Obj *right = heap_new(&h, 3);
@@ -156,93 +161,11 @@ int main(void) {
     Obj *b = heap_new(&h, 5);
     heap_add_root(&h, a);
     obj_add_ref(a, b);
-    obj_add_ref(b, a); /* the cycle */
+    obj_add_ref(b, a);
 
-    gc_collect(&h); /* the broken mark never returns from the cycle */
+    gc_collect(&h);
     printf("live after collect: %zu (expected 5)\n", h.live);
 
     heap_destroy(&h);
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_unreachable_is_collected) {
-    Heap h;
-    heap_init(&h);
-    Obj *root = heap_new(&h, 1);
-    heap_add_root(&h, root);
-    heap_new(&h, 2); /* loose: no root, no reference */
-    ASSERT_EQ(h.live, 2u);
-    gc_collect(&h);
-    ASSERT_EQ(h.live, 1u);
-    heap_destroy(&h);
-}
-
-TEST(test_all_references_are_followed) {
-    // A root with TWO children: reachability covers every reference,
-    // not just refs[0].
-    Heap h;
-    heap_init(&h);
-    Obj *root = heap_new(&h, 1);
-    Obj *left = heap_new(&h, 2);
-    Obj *right = heap_new(&h, 3);
-    heap_add_root(&h, root);
-    ASSERT_EQ(obj_add_ref(root, left), 0);
-    ASSERT_EQ(obj_add_ref(root, right), 0);
-    gc_collect(&h);
-    ASSERT_EQ(h.live, 3u);
-    heap_destroy(&h);
-}
-
-TEST(test_reachability_is_transitive) {
-    Heap h;
-    heap_init(&h);
-    Obj *root = heap_new(&h, 1);
-    Obj *mid = heap_new(&h, 2);
-    Obj *leaf = heap_new(&h, 3);
-    heap_add_root(&h, root);
-    obj_add_ref(root, mid);
-    obj_add_ref(mid, leaf);
-    gc_collect(&h);
-    ASSERT_EQ(h.live, 3u);
-    heap_destroy(&h);
-}
-
-TEST(test_cycles_terminate) {
-    // Two objects referencing each other, one rooted: mark must visit
-    // each node ONCE — the marked flag is the visited set.
-    Heap h;
-    heap_init(&h);
-    Obj *a = heap_new(&h, 1);
-    Obj *b = heap_new(&h, 2);
-    heap_add_root(&h, a);
-    obj_add_ref(a, b);
-    obj_add_ref(b, a);
-    gc_collect(&h);
-    ASSERT_EQ(h.live, 2u);
-    /* an unrooted cycle is garbage, cycles or not */
-    heap_remove_root(&h, a);
-    gc_collect(&h);
-    ASSERT_EQ(h.live, 0u);
-    heap_destroy(&h);
-}
-
-TEST(test_allocation_failure_is_reported) {
-    Heap h;
-    heap_init(&h);
-    cmetal_fail_next_alloc();
-    ASSERT(heap_new(&h, 1) == NULL);
-    ASSERT_EQ(h.live, 0u);
-    heap_destroy(&h);
-}
-
-int main(void) {
-    RUN_TEST(test_unreachable_is_collected);
-    RUN_TEST(test_all_references_are_followed);
-    RUN_TEST(test_reachability_is_transitive);
-    RUN_TEST(test_cycles_terminate);
-    RUN_TEST(test_allocation_failure_is_reported);
-    TEST_REPORT();
-}
-#endif

@@ -1,29 +1,29 @@
-// arena3.c - Escape discipline: what outlives the arena leaves it
+// arena3.c - Arena lifetimes
 //
-// An arena makes lifetimes trivial INSIDE its scope — and treacherous
-// at the boundary. Anything that must survive the arena (a response,
-// a result, an error message) has to be COPIED OUT to storage with
-// the longer lifetime; returning an arena pointer hands the caller
-// memory that dies with the next destroy.
+// handle_request parses a line of the form "name=value" and
+// returns the value. It first checks the name with
+// name_is_valid. That function needs a terminated string, so
+// handle_request copies the name into the arena scratch.
 //
-// The scenario: a request handler parses "name=value" using the
-// request's scratch arena and returns the VALUE. The request ends,
-// the arena is destroyed — and the caller still holds the result.
+// The arena holds the temporary data of one request. The
+// caller destroys the arena when the request is over, and
+// uses the returned value after that.
 //
-// Bugs:
-//   1. the returned value lives in the scratch arena: after
-//      arena_destroy the caller reads freed memory (the demo does —
-//      ASan calls it heap-use-after-free). The tests also check it
-//      structurally: the result must NOT be arena-owned;
-//   2. a line without '=' walks past the end of the buffer instead of
-//      being rejected (return NULL, the error path of any parser).
+// Servers, callback interfaces and pipeline stages have the
+// same boundary between the memory of one request and the
+// memory of its result.
 //
-// Contract: handle_request returns a malloc'd string THE CALLER OWNS
-// (and frees), or NULL on parse error or allocation failure.
+// The contract of handle_request:
+// - The function returns the value as a string allocated
+//   with CMETAL_MALLOC. The caller owns the string and frees
+//   it with free.
+// - The returned string stays valid after arena_destroy.
+// - The function returns NULL if the line has no '=', if the
+//   name is not valid, or if an allocation fails.
 //
-// (Editorial note: request/response boundaries exist in every server,
-// callback API and pipeline stage. Interpreters hit this between
-// compile-time and runtime lifetimes, but nothing here requires one.)
+// main may crash. The tests may crash.
+//
+// TODO: fix handle_request.
 
 #include <stdio.h>
 #include <stdint.h>
@@ -41,6 +41,8 @@ typedef struct {
 
 #define ARENA_ALIGN _Alignof(max_align_t)
 
+// arena_init allocates the block of a. It returns 0, or -1
+// if the allocation fails.
 int arena_init(Arena *a, size_t capacity) {
     a->block = CMETAL_MALLOC(capacity);
     if (!a->block) {
@@ -51,8 +53,11 @@ int arena_init(Arena *a, size_t capacity) {
     return 0;
 }
 
+// arena_alloc returns size bytes aligned to ARENA_ALIGN. It
+// returns NULL if the request does not fit.
 void *arena_alloc(Arena *a, size_t size) {
-    size_t start = (a->used + (ARENA_ALIGN - 1)) & ~(ARENA_ALIGN - 1);
+    size_t start = a->used + (ARENA_ALIGN - 1);
+    start &= ~(ARENA_ALIGN - 1);
     if (size > a->capacity || start > a->capacity - size) {
         return NULL;
     }
@@ -61,6 +66,7 @@ void *arena_alloc(Arena *a, size_t size) {
     return p;
 }
 
+// arena_destroy frees the block of a.
 void arena_destroy(Arena *a) {
     free(a->block);
     a->block = NULL;
@@ -68,17 +74,18 @@ void arena_destroy(Arena *a) {
     a->used = 0;
 }
 
-// True if p points into the arena's block. (Pointers are compared as
-// integers: uintptr_t round-trips are implementation-defined but
-// reliable on every platform cmetal targets — and this check is a
-// teaching aid, not part of the data path.)
+// arena_owns returns true if p points into the block of a.
+// It compares pointers as integers. That conversion is
+// implementation-defined, and it works on the platforms that
+// cmetal supports. Only the tests call this function.
 bool arena_owns(const Arena *a, const void *p) {
     uintptr_t lo = (uintptr_t)a->block;
     uintptr_t x = (uintptr_t)p;
     return a->block != NULL && x >= lo && x < lo + a->capacity;
 }
 
-// Copies s into the arena (scratch lifetime). NULL if it doesn't fit.
+// arena_strdup copies the first len characters of s into the
+// arena. It returns NULL if the copy does not fit.
 static char *arena_strdup(Arena *a, const char *s, size_t len) {
     char *copy = arena_alloc(a, len + 1);
     if (!copy) {
@@ -89,24 +96,44 @@ static char *arena_strdup(Arena *a, const char *s, size_t len) {
     return copy;
 }
 
-// Parses "name=value" using `scratch` for temporaries and returns the
-// value as a string THE CALLER OWNS (malloc'd; caller frees).
-// Returns NULL on parse error or allocation failure.
+// name_is_valid returns true if name is not empty and has
+// only letters, digits and '_'.
+static bool name_is_valid(const char *name) {
+    if (name[0] == '\0') {
+        return false;
+    }
+    for (const char *p = name; *p != '\0'; p++) {
+        bool letter = (*p >= 'a' && *p <= 'z') ||
+                      (*p >= 'A' && *p <= 'Z');
+        bool digit = *p >= '0' && *p <= '9';
+        if (!letter && !digit && *p != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The contract of handle_request is at the top of the file.
 char *handle_request(Arena *scratch, const char *line) {
-    // BUG: if there is no '=', this scans right past the terminator.
     const char *eq = line;
     while (*eq != '=') {
         eq++;
     }
 
+    // name_is_valid needs a terminated string, and the name in
+    // line ends with '='. The copy is temporary data, so it
+    // goes in the arena.
+    size_t name_len = (size_t)(eq - line);
+    char *name = arena_strdup(scratch, line, name_len);
+    if (!name || !name_is_valid(name)) {
+        return NULL;
+    }
+
     size_t value_len = strlen(eq + 1);
-    // BUG: the value is placed in the SCRATCH arena — it dies with the
-    // request, but it is exactly the part that must outlive it.
     char *value = arena_strdup(scratch, eq + 1, value_len);
     return value;
 }
 
-#ifndef TEST
 int main(void) {
     Arena scratch;
     if (arena_init(&scratch, 256) != 0) {
@@ -119,73 +146,11 @@ int main(void) {
         return 1;
     }
 
-    // The request is over: its scratch memory goes away...
+    // The request is over, so main destroys its arena.
     arena_destroy(&scratch);
 
-    // ...and the caller still needs the result. If it lived in the
-    // arena, this read is use-after-free — ASan will say so.
+    // main uses the value after the arena is gone.
     printf("value: %s\n", value);
     free(value);
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_value_is_extracted) {
-    Arena scratch;
-    ASSERT_EQ(arena_init(&scratch, 256), 0);
-    char *value = handle_request(&scratch, "user=admin");
-    ASSERT(value != NULL);
-    ASSERT_STR_EQ(value, "admin");
-    free(value);
-    arena_destroy(&scratch);
-}
-
-TEST(test_result_escapes_the_arena) {
-    // The structural check: the returned value must NOT live in the
-    // scratch arena, or it dies with the request.
-    Arena scratch;
-    ASSERT_EQ(arena_init(&scratch, 256), 0);
-    char *value = handle_request(&scratch, "key=payload");
-    ASSERT(value != NULL);
-    ASSERT(!arena_owns(&scratch, value));
-    arena_destroy(&scratch);
-    ASSERT_STR_EQ(value, "payload"); /* alive after the arena is gone */
-    free(value);
-}
-
-TEST(test_missing_equals_is_rejected) {
-    Arena scratch;
-    ASSERT_EQ(arena_init(&scratch, 256), 0);
-    ASSERT(handle_request(&scratch, "no delimiter here") == NULL);
-    ASSERT(handle_request(&scratch, "") == NULL);
-    arena_destroy(&scratch);
-}
-
-TEST(test_empty_value_is_valid) {
-    Arena scratch;
-    ASSERT_EQ(arena_init(&scratch, 256), 0);
-    char *value = handle_request(&scratch, "key=");
-    ASSERT(value != NULL);
-    ASSERT_STR_EQ(value, "");
-    free(value);
-    arena_destroy(&scratch);
-}
-
-TEST(test_allocation_failure_returns_null) {
-    Arena scratch;
-    ASSERT_EQ(arena_init(&scratch, 256), 0);
-    cmetal_fail_next_alloc();
-    ASSERT(handle_request(&scratch, "key=value") == NULL);
-    arena_destroy(&scratch);
-}
-
-int main(void) {
-    RUN_TEST(test_value_is_extracted);
-    RUN_TEST(test_result_escapes_the_arena);
-    RUN_TEST(test_missing_equals_is_rejected);
-    RUN_TEST(test_empty_value_is_valid);
-    RUN_TEST(test_allocation_failure_returns_null);
-    TEST_REPORT();
-}
-#endif

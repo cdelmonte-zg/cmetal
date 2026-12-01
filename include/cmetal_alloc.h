@@ -6,9 +6,10 @@
  * allocations through CMETAL_MALLOC / CMETAL_REALLOC instead of calling
  * malloc / realloc directly.
  *
- * In normal builds the macros ARE malloc/realloc — zero overhead, no
- * behavior change. In TEST builds (-DTEST) they call a tiny injectable
- * allocator that a test can arm to fail on demand:
+ * In normal builds the macros are malloc and realloc. In test builds
+ * (-DCMETAL_TESTING for the tests of cmetal, -DTEST for tests written
+ * inside the exercise file) they call an injectable allocator that a
+ * test can arm to fail on demand:
  *
  *     cmetal_fail_next_alloc();              // next allocation -> NULL
  *     ASSERT_EQ(dynarray_push(da, 3), -1);   // failure branch, for real
@@ -22,7 +23,10 @@
 
 #include <stdlib.h>
 
-#ifdef TEST
+#if defined(TEST) || defined(CMETAL_TESTING)
+
+/* Tells cmetal_test.h that the allocator below can be reset. */
+#define CMETAL_ALLOC_INJECTABLE 1
 
 /* < 0: never fail; 0: fail the next allocation; > 0: countdown. */
 static int cmetal_allocs_until_fail = -1;
@@ -60,7 +64,7 @@ static inline void *cmetal_test_realloc(void *ptr, size_t size) {
 #define CMETAL_MALLOC  cmetal_test_malloc
 #define CMETAL_REALLOC cmetal_test_realloc
 
-#else /* !TEST */
+#else /* normal build */
 
 #define CMETAL_MALLOC  malloc
 #define CMETAL_REALLOC realloc

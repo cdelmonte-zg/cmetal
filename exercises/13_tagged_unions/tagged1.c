@@ -1,23 +1,28 @@
-// tagged1.c - Tag discipline: the union is only as safe as its tag
+// tagged1.c - Tagged unions
 //
-// A tagged union pairs an enum with a union: the tag says which member
-// is alive. Nothing else enforces it — every access that skips the tag
-// check reads a member that was never written.
+// A tagged union is a struct with an enum and a union. The
+// enum is called the tag. It says which member of the union
+// holds a value. ConfigValue is a tagged union that holds
+// nothing, a bool, a number or a string. A string value
+// owns its copy of the string.
 //
-// (Editorial note: this is any config or JSON-ish scalar — settings
-// systems, protocol fields, query parameters. It is also exactly the
-// shape of an interpreter's Value, but nothing here requires one.)
+// Configuration systems, protocol fields and query
+// parameters use values of this kind.
 //
-// Three bugs, three classic failure modes:
-//   1. the accessors don't check the tag: config_as_number happily
-//      "reads" a number out of a bool. Contract: return -1 on a tag
-//      mismatch and leave *out untouched;
-//   2. config_free frees the string payload NO MATTER what the tag
-//      says — freeing bytes of a double reinterpreted as a pointer
-//      (the demo does it; ASan names it precisely);
-//   3. config_equal compares strings by POINTER, so two equal strings
-//      in different buffers are "different" (function_pointers3 again,
-//      inside a union this time).
+// The contract of the functions:
+// - config_as_number and config_as_bool store the value in
+//   *out and return 0. They return -1, and do not change
+//   *out, when v has a different type.
+// - config_equal returns true when two values have the same
+//   type and the same contents.
+// - config_free releases the memory that the value owns and
+//   sets the value to CFG_NULL. A second config_free of the
+//   same value does nothing.
+//
+// main may crash. The tests may crash.
+//
+// TODO: fix config_as_number, config_as_bool, config_equal and
+// config_free.
 
 #include <stdio.h>
 #include <stdbool.h>
@@ -36,23 +41,27 @@ typedef struct {
     union {
         bool boolean;
         double number;
-        char *string; /* owned, heap-allocated */
+        char *string; /* The value owns this string. */
     } as;
 } ConfigValue;
 
+// config_null returns a value of type CFG_NULL.
 ConfigValue config_null(void) {
     return (ConfigValue){.type = CFG_NULL};
 }
 
+// config_bool returns a value that holds the bool b.
 ConfigValue config_bool(bool b) {
     return (ConfigValue){.type = CFG_BOOL, .as.boolean = b};
 }
 
+// config_number returns a value that holds the number n.
 ConfigValue config_number(double n) {
     return (ConfigValue){.type = CFG_NUMBER, .as.number = n};
 }
 
-// Owns a copy of s; returns a CFG_NULL value if allocation fails.
+// config_string returns a value that owns a copy of s. It
+// returns a CFG_NULL value if the allocation fails.
 ConfigValue config_string(const char *s) {
     size_t len = strlen(s);
     char *copy = malloc(len + 1);
@@ -63,28 +72,25 @@ ConfigValue config_string(const char *s) {
     return (ConfigValue){.type = CFG_STRING, .as.string = copy};
 }
 
-// Returns 0 and stores the number, or -1 if v is not a number
-// (*out untouched in that case).
+// The contract of config_as_number is at the top of the file.
 int config_as_number(const ConfigValue *v, double *out) {
-    // BUG: no tag check — "reads" a number out of anything.
     *out = v->as.number;
     return 0;
 }
 
-// Returns 0 and stores the bool, or -1 if v is not a bool
-// (*out untouched in that case).
+// The contract of config_as_bool is at the top of the file.
 int config_as_bool(const ConfigValue *v, bool *out) {
-    // BUG: same missing tag check.
     *out = v->as.boolean;
     return 0;
 }
 
-// Returns the string, or NULL if v is not a string.
+// config_as_string returns the string of v. It returns NULL
+// if v is not a string.
 const char *config_as_string(const ConfigValue *v) {
     return v->type == CFG_STRING ? v->as.string : NULL;
 }
 
-// Values are equal when their type AND contents match.
+// The contract of config_equal is at the top of the file.
 bool config_equal(const ConfigValue *a, const ConfigValue *b) {
     if (a->type != b->type) {
         return false;
@@ -97,21 +103,17 @@ bool config_equal(const ConfigValue *a, const ConfigValue *b) {
     case CFG_NUMBER:
         return a->as.number == b->as.number;
     case CFG_STRING:
-        // BUG: compares the pointers, not the characters.
         return a->as.string == b->as.string;
     }
     return false;
 }
 
-// Releases whatever the value owns and resets it to CFG_NULL.
+// The contract of config_free is at the top of the file.
 void config_free(ConfigValue *v) {
-    // BUG: frees the string member even when the tag says the union
-    // holds a bool or a double — free() on reinterpreted bytes.
     free(v->as.string);
     v->type = CFG_NULL;
 }
 
-#ifndef TEST
 int main(void) {
     ConfigValue name = config_string("timeout");
     ConfigValue limit = config_number(42.0);
@@ -122,76 +124,9 @@ int main(void) {
         printf("limit: %g\n", d);
     }
 
-    // Freeing must respect the tag: `limit` owns NO heap memory, and
-    // freeing the bytes of 42.0 as if they were a pointer is exactly
-    // the kind of bug AddressSanitizer exists to name.
+    // limit holds a number and owns no memory. name owns a
+    // string.
     config_free(&limit);
     config_free(&name);
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_accessors_check_the_tag) {
-    ConfigValue b = config_bool(true);
-    double d = 99.5;
-    ASSERT_EQ(config_as_number(&b, &d), -1);
-    ASSERT(d == 99.5); /* untouched on mismatch */
-
-    ConfigValue n = config_number(3.5);
-    bool flag = true;
-    ASSERT_EQ(config_as_bool(&n, &flag), -1);
-    ASSERT(flag == true); /* untouched on mismatch */
-    ASSERT(config_as_string(&n) == NULL);
-}
-
-TEST(test_accessors_happy_path) {
-    ConfigValue n = config_number(2.5);
-    double d = 0;
-    ASSERT_EQ(config_as_number(&n, &d), 0);
-    ASSERT(d == 2.5);
-
-    ConfigValue b = config_bool(false);
-    bool flag = true;
-    ASSERT_EQ(config_as_bool(&b, &flag), 0);
-    ASSERT(flag == false);
-}
-
-TEST(test_equal_strings_by_content) {
-    ConfigValue a = config_string("hello");
-    ConfigValue b = config_string("hello");
-    ConfigValue c = config_string("world");
-    ASSERT(config_equal(&a, &b)); /* different buffers, same text */
-    ASSERT(!config_equal(&a, &c));
-    config_free(&a);
-    config_free(&b);
-    config_free(&c);
-}
-
-TEST(test_equal_mixed_types) {
-    ConfigValue n = config_number(1.0);
-    ConfigValue b = config_bool(true);
-    ConfigValue nil = config_null();
-    ASSERT(!config_equal(&n, &b));
-    ASSERT(!config_equal(&b, &nil));
-    ASSERT(config_equal(&nil, &nil));
-}
-
-TEST(test_free_resets_to_null) {
-    ConfigValue s = config_string("gone");
-    config_free(&s);
-    ASSERT_EQ(s.type, CFG_NULL);
-    /* freeing a CFG_NULL (or twice) must be harmless */
-    config_free(&s);
-    ASSERT_EQ(s.type, CFG_NULL);
-}
-
-int main(void) {
-    RUN_TEST(test_accessors_check_the_tag);
-    RUN_TEST(test_accessors_happy_path);
-    RUN_TEST(test_equal_strings_by_content);
-    RUN_TEST(test_equal_mixed_types);
-    RUN_TEST(test_free_resets_to_null);
-    TEST_REPORT();
-}
-#endif

@@ -1,39 +1,36 @@
-# Watch mode: the core loop
+# Watch mode
 
-Running `cmetal` with no arguments starts **watch mode** — the experience the
-tool is built around. It picks up at your first unsolved exercise and stays
-there, watching the file, until you solve it.
+`cmetal` without arguments starts watch mode. cmetal opens the first unsolved
+exercise and verifies it again each time you save its file.
 
 ## What it does
 
-1. It shows the current exercise: its name, the path to its `.c` file under
-   `my_exercises/`, and its current status.
-2. It watches `my_exercises/` for changes.
-3. Every time you **save** the exercise file, cmetal recompiles it, runs it,
-   and re-verifies — no keypress needed. The screen updates in place with the
-   new result (a compile error, a failed assertion, a sanitizer report, or a
-   green pass).
-4. When the exercise passes, its solution unlocks in `my_solutions/` and you
-   move on with `n`.
+1. cmetal shows the current exercise: its name, the path of its `.c` file
+   under `my_exercises/`, and its status.
+2. cmetal watches `my_exercises/` for changes.
+3. Each time you save the exercise file, cmetal compiles it, runs it and
+   verifies it. You do not press a key. The screen shows the new result: a
+   compiler error, a failed assertion, a sanitizer report or a pass.
+4. When the exercise passes, cmetal writes its solution to `my_solutions/`.
+   Press `n` to go to the next exercise.
 
-The unit of feedback is a file save. You never leave your editor to "run"
-anything; saving *is* running.
+You stay in your editor: saving the file starts the verification.
 
-## Reading a result
+## The results
 
-A result is one of a few shapes:
+A result is one of these:
 
-- **Compile error** — the compiler's own output, verbatim. The most common
-  early result; the message is the lesson.
-- **Runtime failure** — the program compiled and ran, but signalled failure
-  (a non-zero exit, or a failed test assertion when the exercise has tests).
-- **Sanitizer report** — for exercises with sanitizers enabled, AddressSanitizer
-  or UBSan caught something at runtime (a use-after-free, an overflow, a leak).
-  This is the whole point of the [UB Lab](../reference/curriculum.md) exercises.
-- **Pass** — green. The solution unlocks.
+- **Compiler error.** cmetal prints the output of the compiler unchanged.
+- **Failure at run time.** The program compiled and ran, but it ended with a
+  status other than 0, a test assertion failed, or the program crashed. For a
+  crash cmetal names the signal.
+- **Sanitizer report.** In an exercise with sanitizers, AddressSanitizer or
+  UBSan found an error at run time, for example a use after free, an overflow
+  or a leak.
+- **Pass.** Every step passed, and cmetal shows the solution.
 
-What exactly is compiled and run — and with which flags — is spelled out in
-[How verification works](../reference/how-it-works.md).
+[How verification works](../reference/how-it-works.md) lists the steps and the
+compiler flags.
 
 ## Keys
 
@@ -41,23 +38,20 @@ What exactly is compiled and run — and with which flags — is spelled out in
 |-----|----------------------------------------------------|
 | `n` | Move to the next exercise                          |
 | `p` | Move to the previous exercise                      |
-| `h` | Reveal the next hint (they accumulate)             |
-| `l` | List every exercise with its status               |
-| `r` | Re-run the current exercise now                    |
-| `q` | Quit (progress is saved)                           |
+| `h` | Show the next hint, below the earlier ones         |
+| `l` | List every exercise with its status                |
+| `r` | Run the current exercise again                     |
+| `q` | Quit (cmetal saves the progress)                   |
 
-`r` is useful when a result depends on something outside the file — you changed
-a compiler with `--compiler`, or you just want to force a fresh run.
+Use `r` when you want a new run without a change to the file.
 
-## Progress persists
+## Progress
 
-Your position and which exercises you've solved are written to
-`.cmetal-state.txt` in your workspace. Quit whenever; the next `cmetal` resumes
-exactly where you were. To wipe it and start clean, use
-[`cmetal reset`](cli.md).
+cmetal writes your position and the exercises that you solved to
+`.cmetal-state.txt` in your workspace. The next `cmetal` continues from the
+same exercise. [`cmetal reset`](cli.md) deletes the progress.
 
-## When you don't want the loop
+## Without watch mode
 
-Watch mode is for working through the curriculum. For one-off actions — running
-a single exercise, listing progress, re-opening a solution — the
-[subcommands](cli.md) do the job without entering the loop.
+The [subcommands](cli.md) run one exercise, list the progress or show a
+solution without watch mode.

@@ -1,152 +1,110 @@
-// nanbox2.c - Payload discipline: sign extension and the equality trap
+// nanbox2.c - Integers in a NaN-boxed value
 //
-// This encoding packs a 32-bit integer into the NaN payload: the tag
-// lives in bits 48-49, the integer in bits 0-31. Two lessons, one per
-// bug:
+// A Value is a 64-bit word that holds either a double or a
+// boxed value. A boxed value has all the bits of BOX_MASK
+// set: with those bits a double is a NaN, and its other bits
+// can hold data. In a boxed value, bits 48 and 49 hold a
+// tag, and bits 0 to 31 hold a 32-bit integer.
 //
-//   1. Widening a NEGATIVE int does not just copy 32 bits — the cast
-//      to uint64_t sign-extends, flooding bits 32-63 with ones. The
-//      tag field is in that flood zone: box_int(-5) comes out wearing
-//      every tag at once. Mask the payload to exactly the bits you
-//      mean.
-//   2. "One word, one compare" is tempting: value_equal as bit
-//      equality. But doubles compare by VALUE, not by bits: 0.0 and
-//      -0.0 are numerically equal with different bits, and NaN is
-//      unequal to itself with identical bits. Equality needs a type
-//      dispatch before it needs a comparison.
+// Hash keys, duplicate detection and cache lookups depend on
+// the same two operations: storing a signed integer in a
+// wider word, and comparing values that can hold a double.
 //
-// Contract: box_int/as_int round-trip every int32_t, is_int holds for
-// all of them, and int values are disjoint from doubles. value_equal
-// compares doubles numerically and everything else by identity.
+// The contract:
+// - box_int and as_int return the same int32_t for every
+//   int32_t, and is_int is true for the boxed value.
+// - A boxed integer is never a double.
+// - value_equal compares two doubles as numbers: 0.0 equals
+//   -0.0, and a NaN does not equal itself. It compares every
+//   other pair of values bit by bit.
 //
-// (Editorial note: sign-extension floods and memcmp-style equality on
-// float-bearing data corrupt hash keys, dedup passes and cache
-// lookups in any codebase — no interpreter required.)
+// Three tests fail.
+//
+// TODO: fix box_int and value_equal.
 
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
 
-_Static_assert(sizeof(double) == 8, "this exercise assumes 64-bit doubles");
+_Static_assert(sizeof(double) == 8,
+               "this exercise assumes 64-bit doubles");
 
 typedef uint64_t Value;
 
+// double_to_bits returns the bits of d. A memcpy between two
+// objects of the same size is defined. A cast from double *
+// to uint64_t * would break the strict aliasing rule.
 static inline uint64_t double_to_bits(double d) {
     uint64_t b;
     memcpy(&b, &d, sizeof b);
     return b;
 }
 
+// bits_to_double returns the double that has the bits b.
 static inline double bits_to_double(uint64_t b) {
     double d;
     memcpy(&d, &b, sizeof d);
     return d;
 }
 
-// The boxed space: quiet NaN plus mantissa bit 50, a subspace the
-// canonical NaNs stay out of (see nanbox1 for the domain caveat).
+// BOX_MASK marks the boxed values: all the exponent bits and
+// the mantissa bits 51 and 50 are 1.
 #define BOX_MASK ((uint64_t)0x7ffc000000000000)
 
-// Tag field: bits 48-49. Payload: bits 0-31.
+// Bits 48 and 49 hold the tag. Bits 0 to 31 hold the integer.
 #define TAG_MASK ((uint64_t)3 << 48)
 #define TAG_INT  ((uint64_t)1 << 48)
 
+// is_double returns true if v is a double, and false if v is
+// a boxed value.
 bool is_double(Value v) {
     return (v & BOX_MASK) != BOX_MASK;
 }
 
+// box_double returns the Value that holds d.
 Value box_double(double d) {
     return double_to_bits(d);
 }
 
+// as_double returns the double that v holds.
 double as_double(Value v) {
     return bits_to_double(v);
 }
 
+// is_int returns true if v is a boxed integer.
 bool is_int(Value v) {
     return (v & (BOX_MASK | TAG_MASK)) == (BOX_MASK | TAG_INT);
 }
 
+// box_int returns the Value that holds the integer i.
 Value box_int(int32_t i) {
-    // BUG: the cast to uint64_t sign-extends. For negative i, bits
-    // 32-63 all become 1 — the tag field reads 3, not TAG_INT, and
-    // the sign bit is set too. The payload must be masked to its 32
-    // bits.
     return BOX_MASK | TAG_INT | (uint64_t)i;
 }
 
+// as_int returns the integer that v holds.
 int32_t as_int(Value v) {
     return (int32_t)(uint32_t)(v & 0xffffffff);
 }
 
+// The contract of value_equal is at the top of the file.
 bool value_equal(Value a, Value b) {
-    // BUG: bit equality is not value equality. 0.0 == -0.0 with
-    // different bits; NaN != NaN with identical bits. Doubles need a
-    // numeric comparison — everything else compares by identity.
     return a == b;
 }
 
-#ifndef TEST
 int main(void) {
     Value pos = box_int(42);
     Value neg = box_int(-5);
-    printf("box_int(42):  is_int=%d  as_int=%d\n", is_int(pos), as_int(pos));
-    printf("box_int(-5):  is_int=%d  as_int=%d (is_int must be 1)\n",
+    printf("box_int(42):  is_int=%d  as_int=%d\n", is_int(pos),
+           as_int(pos));
+    printf("box_int(-5):  is_int=%d  as_int=%d\n",
            is_int(neg), as_int(neg));
 
-    printf("0.0 equals -0.0:   %d (must be 1)\n",
+    printf("0.0 equals -0.0:   %d (expected 1)\n",
            value_equal(box_double(0.0), box_double(-0.0)));
     volatile double zero = 0.0;
     double n = zero / zero;
-    printf("NaN equals itself: %d (must be 0)\n",
+    printf("NaN equals itself: %d (expected 0)\n",
            value_equal(box_double(n), box_double(n)));
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_ints_round_trip) {
-    int32_t samples[] = { 0, 1, 42, -1, -5, INT32_MAX, INT32_MIN };
-    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
-        Value v = box_int(samples[i]);
-        ASSERT(is_int(v));
-        ASSERT(!is_double(v));
-        ASSERT_EQ(as_int(v), samples[i]);
-    }
-}
-
-TEST(test_negative_ints_keep_their_tag) {
-    // The sign-extension flood: -5 widened without a mask sets the
-    // whole tag field.
-    Value v = box_int(-5);
-    ASSERT(is_int(v));
-    ASSERT_EQ((int)((v & TAG_MASK) >> 48), (int)(TAG_INT >> 48));
-}
-
-TEST(test_doubles_compare_by_value) {
-    ASSERT(value_equal(box_double(0.0), box_double(-0.0)));
-    ASSERT(value_equal(box_double(1.5), box_double(1.5)));
-    ASSERT(!value_equal(box_double(1.5), box_double(2.5)));
-    /* NaN is unequal to itself — even bit-for-bit the same NaN */
-    volatile double zero = 0.0;
-    double n = zero / zero;
-    ASSERT(!value_equal(box_double(n), box_double(n)));
-}
-
-TEST(test_non_doubles_compare_by_identity) {
-    ASSERT(value_equal(box_int(7), box_int(7)));
-    ASSERT(!value_equal(box_int(7), box_int(8)));
-    /* an int is never equal to the double with the same numeric value:
-     * different types, different bits */
-    ASSERT(!value_equal(box_int(0), box_double(0.0)));
-}
-
-int main(void) {
-    RUN_TEST(test_ints_round_trip);
-    RUN_TEST(test_negative_ints_keep_their_tag);
-    RUN_TEST(test_doubles_compare_by_value);
-    RUN_TEST(test_non_doubles_compare_by_identity);
-    TEST_REPORT();
-}
-#endif

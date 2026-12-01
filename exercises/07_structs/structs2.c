@@ -1,25 +1,97 @@
 // structs2.c - Opaque pointer pattern (encapsulation)
 //
-// An "opaque pointer" hides the internal representation of a data structure
-// behind a typedef. Users interact only through functions, never touching
-// the struct fields directly. This is C's version of encapsulation.
+// Stack is a stack of int stored in an array that grows when
+// it is full.
 //
-// Implement a stack of ints using a dynamic array internally.
-// Fix the bugs in stack_push() and stack_pop(). Part of the fix is the
-// CONTRACT of stack_push: growth can fail, so push must return int —
-// 0 on success, -1 when growing fails (leaving the stack untouched).
+// The file has two parts. The first part declares the type
+// Stack without its fields, and the functions. Code that
+// sees only this part can hold a Stack * and call the
+// functions, but it cannot read the fields. This is the
+// opaque pointer pattern. main is in the first part. The
+// second part defines struct Stack and the functions.
+//
+// The contract of stack_push changes in this exercise:
+//
+//     int stack_push(Stack *s, int value);
+//
+// stack_push returns 0 on success. It returns -1 if the
+// stack cannot grow, and then the stack is unchanged.
+//
+// stack_pop removes the top value and returns it. It returns
+// -1 if the stack is empty. With this interface a caller
+// cannot tell an empty stack from a stored -1. The exercise
+// accepts that limit.
+//
+// stack_push must allocate with CMETAL_REALLOC. The tests
+// use CMETAL_REALLOC to make an allocation fail.
+//
+// The file does not compile: main and the tests already call
+// the new contract.
+//
+// TODO: fix stack_push and stack_pop, and the prototype of
+// stack_push.
 
 #include <stdio.h>
 #include <stdlib.h>
 #include "cmetal_alloc.h"
 
-typedef struct {
+// The public part. In a program with several files, this part
+// would be the header file. Code that sees only this part
+// knows the name Stack, but not its fields.
+typedef struct Stack Stack;
+
+// stack_create creates an empty stack with room for capacity
+// values. It returns NULL if capacity is less than 1 or if an
+// allocation fails.
+Stack *stack_create(int capacity);
+
+// The contract of stack_push is at the top of the file.
+void stack_push(Stack *s, int value);
+
+// The contract of stack_pop is at the top of the file.
+int stack_pop(Stack *s);
+
+// stack_peek returns the top value without removing it. It
+// returns -1 if the stack is empty.
+int stack_peek(const Stack *s);
+
+// stack_size returns the number of values in the stack.
+int stack_size(const Stack *s);
+
+// stack_destroy frees s. s can be NULL.
+void stack_destroy(Stack *s);
+
+// main is a caller. It comes before the definition of struct
+// Stack, so it cannot read or write the fields.
+int main(void) {
+    Stack *s = stack_create(4);
+    if (stack_push(s, 10) != 0 || stack_push(s, 20) != 0 ||
+        stack_push(s, 30) != 0) {
+        printf("Push failed!\n");
+        stack_destroy(s);
+        return 1;
+    }
+
+    printf("size: %d\n", stack_size(s));
+    printf("peek: %d\n", stack_peek(s));
+    printf("pop:  %d\n", stack_pop(s));
+    printf("pop:  %d\n", stack_pop(s));
+    printf("size: %d\n", stack_size(s));
+
+    stack_destroy(s);
+    return 0;
+}
+
+// The private part. In a program with several files, this
+// part would be the .c file.
+struct Stack {
     int *data;
     int top;       // index of next free slot (also the count)
     int capacity;
-} Stack;
+};
 
 Stack *stack_create(int capacity) {
+    if (capacity < 1) return NULL;
     Stack *s = malloc(sizeof(Stack));
     if (!s) return NULL;
     s->data = malloc(sizeof(int) * (size_t)capacity);
@@ -32,32 +104,16 @@ Stack *stack_create(int capacity) {
     return s;
 }
 
-// TODO: change the contract to
-//     int stack_push(Stack *s, int value);
-// returning 0 on success and -1 when growing fails, leaving the stack
-// untouched. Note: a changed signature ripples to every call site —
-// the demo and the tests below are already written against the new
-// contract, so this file won't compile until the function catches up.
 void stack_push(Stack *s, int value) {
     if (s->top >= s->capacity) {
         s->capacity *= 2;
-        // BUG: realloc result is not checked and is assigned directly.
-        // If realloc fails, the original pointer is lost (memory leak)
-        // and s->data becomes NULL, causing a crash on the next write.
-        //
-        // TODO: Use a temporary pointer, and return -1 without touching
-        // the stack if the allocation failed.
-        s->data = CMETAL_REALLOC(s->data, sizeof(int) * (size_t)s->capacity);
+        s->data = CMETAL_REALLOC(s->data,
+            sizeof(int) * (size_t)s->capacity);
     }
     s->data[s->top] = value;
     s->top++;
 }
 
-// BUG: stack_pop does not check whether the stack is empty.
-// Popping from an empty stack causes undefined behavior (reading
-// uninitialized or out-of-bounds memory).
-//
-// TODO: Add a check for empty stack. If empty, return -1 as a sentinel.
 int stack_pop(Stack *s) {
     s->top--;
     return s->data[s->top];
@@ -77,103 +133,3 @@ void stack_destroy(Stack *s) {
     free(s->data);
     free(s);
 }
-
-#ifndef TEST
-int main(void) {
-    Stack *s = stack_create(4);
-    if (stack_push(s, 10) != 0 || stack_push(s, 20) != 0 ||
-        stack_push(s, 30) != 0) {
-        printf("Push failed!\n");
-        stack_destroy(s);
-        return 1;
-    }
-
-    printf("size: %d\n", stack_size(s));
-    printf("peek: %d\n", stack_peek(s));
-    printf("pop:  %d\n", stack_pop(s));
-    printf("pop:  %d\n", stack_pop(s));
-    printf("size: %d\n", stack_size(s));
-
-    stack_destroy(s);
-    return 0;
-}
-#else
-#include "cmetal_test.h"
-
-TEST(test_create_and_destroy) {
-    Stack *s = stack_create(4);
-    ASSERT(s != NULL);
-    ASSERT_EQ(stack_size(s), 0);
-    stack_destroy(s);
-}
-
-TEST(test_push_pop) {
-    Stack *s = stack_create(4);
-    ASSERT_EQ(stack_push(s, 10), 0);
-    ASSERT_EQ(stack_push(s, 20), 0);
-    ASSERT_EQ(stack_push(s, 30), 0);
-    ASSERT_EQ(stack_size(s), 3);
-    ASSERT_EQ(stack_pop(s), 30);
-    ASSERT_EQ(stack_pop(s), 20);
-    ASSERT_EQ(stack_pop(s), 10);
-    ASSERT_EQ(stack_size(s), 0);
-    stack_destroy(s);
-}
-
-TEST(test_peek) {
-    Stack *s = stack_create(4);
-    ASSERT_EQ(stack_peek(s), -1);
-    ASSERT_EQ(stack_push(s, 42), 0);
-    ASSERT_EQ(stack_peek(s), 42);
-    ASSERT_EQ(stack_size(s), 1);
-    stack_destroy(s);
-}
-
-TEST(test_empty_pop) {
-    Stack *s = stack_create(4);
-    // Popping from empty stack should return -1, not crash
-    ASSERT_EQ(stack_pop(s), -1);
-    ASSERT_EQ(stack_size(s), 0);
-    stack_destroy(s);
-}
-
-TEST(test_growth) {
-    Stack *s = stack_create(2);
-    // Push more than initial capacity to trigger realloc;
-    // growth must be reported as success.
-    for (int i = 0; i < 20; i++) {
-        ASSERT_EQ(stack_push(s, i * 10), 0);
-    }
-    ASSERT_EQ(stack_size(s), 20);
-    ASSERT_EQ(stack_pop(s), 190);
-    ASSERT_EQ(stack_pop(s), 180);
-    stack_destroy(s);
-}
-
-TEST(test_push_failure_leaves_stack_untouched) {
-    Stack *s = stack_create(2);
-    ASSERT_EQ(stack_push(s, 1), 0);
-    ASSERT_EQ(stack_push(s, 2), 0);
-    int *data_before = s->data;
-    cmetal_fail_next_alloc();          /* the growth realloc will fail */
-    ASSERT_EQ(stack_push(s, 3), -1);
-    ASSERT_EQ(stack_size(s), 2);
-    ASSERT_EQ(s->capacity, 2);
-    ASSERT(s->data == data_before);
-    ASSERT_EQ(stack_peek(s), 2);
-    /* the stack must still work after the failed push */
-    ASSERT_EQ(stack_push(s, 3), 0);
-    ASSERT_EQ(stack_pop(s), 3);
-    stack_destroy(s);
-}
-
-int main(void) {
-    RUN_TEST(test_create_and_destroy);
-    RUN_TEST(test_push_pop);
-    RUN_TEST(test_peek);
-    RUN_TEST(test_empty_pop);
-    RUN_TEST(test_growth);
-    RUN_TEST(test_push_failure_leaves_stack_untouched);
-    TEST_REPORT();
-}
-#endif

@@ -11,6 +11,7 @@
 
 - [Watch mode: the core loop](guides/watch-mode.md)
 - [Hints and solutions](guides/hints-and-solutions.md)
+- [Writing your own tests](guides/your-own-tests.md)
 - [Choosing a compiler](guides/choosing-a-compiler.md)
 - [The CLI, subcommand by subcommand](guides/cli.md)
 - [Contributing an exercise](guides/contributing.md)

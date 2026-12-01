@@ -117,6 +117,29 @@ impl Compiler {
         self.run_compiler(&args)
     }
 
+    /// Compiles the tests that cmetal ships for an exercise. The test
+    /// file includes `exercise` through `cmetal_exercise.h`, so both
+    /// end up in one translation unit. `TEST` stays undefined: tests
+    /// that the learner wrote inside the exercise file are left out
+    /// of this build.
+    pub fn compile_shipped_tests(
+        &self,
+        test_source: &Path,
+        exercise: &Path,
+        output: &Path,
+        extra_flags: &[String],
+    ) -> Result<CompileResult> {
+        let mut args = self.base_args();
+        args.extend(extra_flags.iter().map(OsString::from));
+        args.push("-DCMETAL_TESTING".into());
+        args.push(exercise_define(exercise)?);
+        args.push("-o".into());
+        args.push(output.into());
+        args.push(test_source.into());
+
+        self.run_compiler(&args)
+    }
+
     /// The sanitizer-stage flags; the drift-alarm test compares this
     /// exact construction against the CI checker's SAN_FLAGS.
     fn sanitizer_args(&self) -> Vec<OsString> {
@@ -144,6 +167,26 @@ impl Compiler {
         self.run_compiler(&args)
     }
 
+    /// Compiles the shipped tests of an exercise with the sanitizers,
+    /// so that a defect which only the tests exercise is caught too.
+    pub fn compile_shipped_tests_with_sanitizers(
+        &self,
+        test_source: &Path,
+        exercise: &Path,
+        output: &Path,
+        extra_flags: &[String],
+    ) -> Result<CompileResult> {
+        let mut args = self.sanitizer_args();
+        args.extend(extra_flags.iter().map(OsString::from));
+        args.push("-DCMETAL_TESTING".into());
+        args.push(exercise_define(exercise)?);
+        args.push("-o".into());
+        args.push(output.into());
+        args.push(test_source.into());
+
+        self.run_compiler(&args)
+    }
+
     fn run_compiler(&self, args: &[OsString]) -> Result<CompileResult> {
         let output = Command::new(self.kind.command_name())
             .args(args)
@@ -163,6 +206,32 @@ impl Compiler {
             output: combined,
         })
     }
+}
+
+/// Builds `-DCMETAL_EXERCISE="<absolute path>"`, the macro that
+/// `cmetal_exercise.h` hands to `#include`. The path is absolute
+/// because a quoted include is resolved relative to the including
+/// header, not to the working directory.
+fn exercise_define(exercise: &Path) -> Result<OsString> {
+    let absolute = std::path::absolute(exercise)
+        .with_context(|| format!("Failed to resolve {}", exercise.display()))?;
+    let Some(text) = absolute.to_str() else {
+        anyhow::bail!(
+            "The path {} is not valid UTF-8, so the tests cannot include it.",
+            absolute.display()
+        );
+    };
+    // The compiler does not process escape sequences in the name of
+    // an included file, so the path goes in as it is. A quote or a
+    // line break in it cannot be expressed at all.
+    if text.contains(['"', '\n', '\r']) {
+        anyhow::bail!(
+            "The path {} contains a quote or a line break, so the tests \
+             cannot include it. Move the workspace to another directory.",
+            absolute.display()
+        );
+    }
+    Ok(OsString::from(format!("-DCMETAL_EXERCISE=\"{text}\"")))
 }
 
 fn probe_flag(kind: CompilerKind, flag: &str) -> bool {
@@ -253,6 +322,19 @@ mod tests {
         assert_eq!(
             rust_san, py_san,
             "sanitizer flags drifted from the CI checker"
+        );
+
+        // The headers that mark a file as holding tests, and the
+        // define that selects the test build of cmetal_alloc.h.
+        let py_markers = extract("OWN_TEST_MARKERS");
+        assert_eq!(
+            py_markers,
+            crate::exercise::OWN_TEST_MARKERS,
+            "test markers drifted from the CI checker"
+        );
+        assert!(
+            script.contains("\"-DCMETAL_TESTING\""),
+            "the CI checker no longer passes -DCMETAL_TESTING"
         );
 
         let timeout: u64 = script

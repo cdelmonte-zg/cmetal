@@ -1,18 +1,29 @@
-// strings2.c - String tokenizer (manual strtok)
+// strings2.c - String tokenizer
 //
-// Implement next_token() that extracts the next token from a string, splitting
-// on a single delimiter character. The *cursor pointer is advanced past the
-// delimiter after each call.
+// next_token extracts the next token from a string. One
+// delimiter character separates the tokens.
 //
-// Returns 1 if a token was found (even if empty), 0 if end of string.
+// The contract of next_token:
+// - *cursor points to the rest of the string. The function
+//   copies the next token into buf and moves *cursor past
+//   the delimiter.
+// - Two delimiters in a row enclose an empty token. The
+//   string "a,,b" has the tokens "a", "" and "b".
+// - The function truncates a token that is longer than
+//   buf_size - 1 characters. buf_size must be at least 1.
+// - The function returns 1 if it found a token, even an
+//   empty one. It returns 0 at the end of the string.
 //
-// There is a BUG: empty tokens (two consecutive delimiters) are not handled
-// correctly. Find and fix it!
+// Two tests fail.
+//
+// TODO: fix next_token.
 
 #include <stdio.h>
 #include <string.h>
 
-int next_token(const char **cursor, char delim, char *buf, size_t buf_size) {
+// The contract of next_token is at the top of the file.
+int next_token(const char **cursor, char delim, char *buf,
+               size_t buf_size) {
     if (*cursor == NULL) {
         buf[0] = '\0';
         return 0;
@@ -21,8 +32,6 @@ int next_token(const char **cursor, char delim, char *buf, size_t buf_size) {
     const char *start = *cursor;
     const char *end = start;
 
-    // BUG: This skips over delimiters at the start, which means
-    // empty tokens between consecutive delimiters are lost.
     while (*end == delim) {
         end++;
     }
@@ -51,7 +60,6 @@ int next_token(const char **cursor, char delim, char *buf, size_t buf_size) {
     return 1;
 }
 
-#ifndef TEST
 int main(void) {
     const char *input = "hello,world,,foo";
     const char *cursor = input;
@@ -64,87 +72,3 @@ int main(void) {
 
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_basic_split) {
-    const char *cursor = "hello,world,foo";
-    char tok[64];
-
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "hello");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "world");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "foo");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 0);
-}
-
-TEST(test_empty_tokens) {
-    const char *cursor = "a,,b";
-    char tok[64];
-
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "a");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "b");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 0);
-}
-
-TEST(test_no_delimiter) {
-    const char *cursor = "single";
-    char tok[64];
-
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "single");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 0);
-}
-
-TEST(test_trailing_delimiter) {
-    const char *cursor = "a,b,";
-    char tok[64];
-
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "a");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "b");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 0);
-}
-
-TEST(test_leading_delimiter) {
-    const char *cursor = ",x";
-    char tok[64];
-
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "x");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 0);
-}
-
-TEST(test_small_buffer) {
-    const char *cursor = "longtoken,short";
-    char tok[5];
-
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    // "longtoken" truncated to 4 chars + null
-    ASSERT_STR_EQ(tok, "long");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 1);
-    ASSERT_STR_EQ(tok, "shor");
-    ASSERT_EQ(next_token(&cursor, ',', tok, sizeof(tok)), 0);
-}
-
-int main(void) {
-    RUN_TEST(test_basic_split);
-    RUN_TEST(test_empty_tokens);
-    RUN_TEST(test_no_delimiter);
-    RUN_TEST(test_trailing_delimiter);
-    RUN_TEST(test_leading_delimiter);
-    RUN_TEST(test_small_buffer);
-    TEST_REPORT();
-}
-#endif
