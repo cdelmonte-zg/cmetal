@@ -1,38 +1,51 @@
-// bytecode2.c - The stack is bounded, and it has two failure ends
+// bytecode2.c - A bounded stack
 //
-// The evaluation stack of this little machine is an ordinary local
-// array — like the explicit stacks in an undo system, an iterative
-// tree walk, or an RPN calculator. A bounded stack fails two ways:
-// POP from empty (the program asked for operands that are not there)
-// and PUSH past capacity (the program nested deeper than the machine
-// allows). Both are properties of the INPUT, so both must be errors
-// the caller can see — not memory operations beyond the array.
+// run executes a small program. The program is a sequence of
+// bytes, chunk->code. Each instruction is one opcode byte.
+// OP_CONST has one more byte: the index of a constant in
+// chunk->consts. The instructions work on a stack of doubles.
+// OP_HALT ends the program, and the value on top of the stack
+// is the result.
 //
-// The helpers below do neither check. pop on an empty stack reads
-// below the array and drives sp to (size_t)-1; the 17th push writes
-// past the end. The fetch/decode loop is given correct (bounds,
-// indices, unknown opcodes — see bytecode1); the stack discipline is
-// the whole exercise. Fixing it will change the helpers' shape:
-// push/pop must be able to REFUSE.
+// The stack has room for STACK_MAX values. push adds a value
+// to the stack, and pop removes one.
 //
-// Contract: a program that pops more than it pushed, or pushes more
-// than STACK_MAX, makes run() return ERR_STACK. A program that uses
-// exactly STACK_MAX slots is legal.
+// Undo systems, iterative tree walks and calculators keep an
+// explicit stack of a fixed size in the same way.
 //
-// (Editorial note: every explicit stack in production code — parser
-// state, DFS frontiers, undo logs — needs refusable push/pop. The
-// bytecode machine is just the smallest honest host for the lesson.)
+// The contract of run:
+// - The function returns ERR_STACK when the program pops a
+//   value from an empty stack.
+// - The function returns ERR_STACK when the program pushes
+//   more than STACK_MAX values.
+// - A program that uses exactly STACK_MAX values is valid.
+// - The function never reads or writes outside the stack.
+//
+// The checks on the code, the constants and the opcodes are
+// correct.
+//
+// main may appear to work. Some tests may fail.
+//
+// TODO: fix push and pop, and the calls of push and pop in
+// run.
 
 #include <stdio.h>
 #include <stdint.h>
 #include <stddef.h>
 
+// The opcodes:
+//   OP_HALT   stops the program. The top of the stack is the
+//             result.
+//   OP_CONST  pushes consts[i], where i is the next byte.
+//   OP_ADD    pops b, pops a and pushes a + b.
+//   OP_MUL    pops b, pops a and pushes a * b.
+//   OP_NEG    pops a and pushes -a.
 enum {
-    OP_HALT = 0,  /* stop; the top of the stack is the result */
-    OP_CONST = 1, /* push consts[next byte] */
-    OP_ADD = 2,   /* pop b, pop a, push a + b */
-    OP_MUL = 3,   /* pop b, pop a, push a * b */
-    OP_NEG = 4,   /* pop a, push -a */
+    OP_HALT = 0,
+    OP_CONST = 1,
+    OP_ADD = 2,
+    OP_MUL = 3,
+    OP_NEG = 4,
     OP_COUNT
 };
 
@@ -43,6 +56,14 @@ typedef struct {
     size_t const_count;
 } Chunk;
 
+// The values that run returns:
+//   RUN_OK          The program ended with OP_HALT.
+//   ERR_TRUNCATED   The code ends inside an instruction.
+//   ERR_BAD_CONST   An index is outside the constants.
+//   ERR_BAD_OPCODE  A byte is not an opcode.
+//   ERR_NO_HALT     The code ends without OP_HALT.
+//   ERR_STACK       An instruction needs a value from an empty
+//                   stack, or room in a full stack.
 #define RUN_OK          0
 #define ERR_TRUNCATED  -1
 #define ERR_BAD_CONST  -2
@@ -52,19 +73,17 @@ typedef struct {
 
 #define STACK_MAX 16
 
-// BUG: pushes with no room check — the 17th push writes past the end
-// of the caller's array. A push must be able to refuse.
+// push adds v to the stack.
 static void push(double *stack, size_t *sp, double v) {
     stack[(*sp)++] = v;
 }
 
-// BUG: pops with no emptiness check — on an empty stack this reads
-// below the array and wraps sp to (size_t)-1. A pop must be able to
-// refuse.
+// pop removes the top value of the stack and returns it.
 static double pop(double *stack, size_t *sp) {
     return stack[--*sp];
 }
 
+// The contract of run is at the top of the file.
 int run(const Chunk *chunk, double *result) {
     double stack[STACK_MAX];
     size_t sp = 0;
@@ -112,78 +131,14 @@ int run(const Chunk *chunk, double *result) {
     return ERR_NO_HALT;
 }
 
-#ifndef TEST
 int main(void) {
-    // OP_ADD on an empty stack: the unchecked pop reads below the
-    // stack array — AddressSanitizer points at it.
+    // The program runs OP_ADD on an empty stack.
     static const uint8_t code[] = { OP_ADD, OP_HALT };
     static const double consts[] = { 1.0 };
     Chunk chunk = { code, sizeof(code), consts, 1 };
     double result = 0.0;
     int rc = run(&chunk, &result);
-    printf("pop from empty stack: rc=%d (expected %d)\n", rc, ERR_STACK);
+    printf("pop from empty stack: rc=%d (expected %d)\n", rc,
+           ERR_STACK);
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_well_formed_program_runs) {
-    /* (2 + 3) * 4 */
-    static const uint8_t code[] = {
-        OP_CONST, 0, OP_CONST, 1, OP_ADD, OP_CONST, 2, OP_MUL, OP_HALT
-    };
-    static const double consts[] = { 2.0, 3.0, 4.0 };
-    Chunk chunk = { code, sizeof(code), consts, 3 };
-    double result = 0.0;
-    ASSERT_EQ(run(&chunk, &result), RUN_OK);
-    ASSERT(result == 20.0);
-}
-
-TEST(test_underflow_is_reported) {
-    static const uint8_t add_on_empty[] = { OP_ADD, OP_HALT };
-    static const uint8_t neg_on_empty[] = { OP_NEG, OP_HALT };
-    static const double consts[] = { 1.0 };
-    double result = 0.0;
-    Chunk a = { add_on_empty, sizeof(add_on_empty), consts, 1 };
-    ASSERT_EQ(run(&a, &result), ERR_STACK);
-    Chunk n = { neg_on_empty, sizeof(neg_on_empty), consts, 1 };
-    ASSERT_EQ(run(&n, &result), ERR_STACK);
-}
-
-TEST(test_full_stack_is_legal) {
-    /* exactly STACK_MAX pushes, then halt: legal */
-    uint8_t code[STACK_MAX * 2 + 1];
-    for (int i = 0; i < STACK_MAX; i++) {
-        code[i * 2] = OP_CONST;
-        code[i * 2 + 1] = 0;
-    }
-    code[STACK_MAX * 2] = OP_HALT;
-    static const double consts[] = { 7.0 };
-    Chunk chunk = { code, sizeof(code), consts, 1 };
-    double result = 0.0;
-    ASSERT_EQ(run(&chunk, &result), RUN_OK);
-    ASSERT(result == 7.0);
-}
-
-TEST(test_overflow_is_reported) {
-    /* one push too many */
-    uint8_t code[(STACK_MAX + 1) * 2 + 1];
-    for (int i = 0; i < STACK_MAX + 1; i++) {
-        code[i * 2] = OP_CONST;
-        code[i * 2 + 1] = 0;
-    }
-    code[(STACK_MAX + 1) * 2] = OP_HALT;
-    static const double consts[] = { 7.0 };
-    Chunk chunk = { code, sizeof(code), consts, 1 };
-    double result = 0.0;
-    ASSERT_EQ(run(&chunk, &result), ERR_STACK);
-}
-
-int main(void) {
-    RUN_TEST(test_well_formed_program_runs);
-    RUN_TEST(test_underflow_is_reported);
-    RUN_TEST(test_full_stack_is_legal);
-    RUN_TEST(test_overflow_is_reported);
-    TEST_REPORT();
-}
-#endif

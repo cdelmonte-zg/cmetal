@@ -1,10 +1,10 @@
 # Quickstart
 
-Five minutes, one exercise, start to green.
+This page takes you through the first exercise.
 
 ## Start
 
-Create a workspace (once) and run cmetal from inside it:
+Create a workspace once, and run cmetal inside it:
 
 ```bash
 cmetal init my-cmetal-course
@@ -12,17 +12,17 @@ cd my-cmetal-course
 cmetal
 ```
 
-(A cloned repository works exactly the same way — just run `cmetal`
-from inside the clone.)
+A clone of the repository works in the same way: run `cmetal` inside the
+clone.
 
-The first run copies the pristine exercises from `exercises/` into
-`my_exercises/` — that is where you work; your edits never touch the
-pristine copies — and drops you on the first unsolved exercise in
-watch mode.
+On the first run cmetal copies the exercises from `exercises/` into
+`my_exercises/`. You work in `my_exercises/`, and your edits do not change the
+files in `exercises/`. cmetal then opens the first unsolved exercise in watch
+mode.
 
 ## Fix your first exercise
 
-cmetal shows you the current exercise, its status, and where its file lives:
+cmetal shows the current exercise, its status and the path of its file:
 
 ```text
   Exercise: 00_intro/intro1
@@ -33,48 +33,49 @@ cmetal shows you the current exercise, its status, and where its file lives:
   Commands: [n]ext [p]rev [h]int [l]ist [r]e-run [q]uit
 ```
 
-Open that `.c` file **under `my_exercises/`** in your editor — not the one in
-`exercises/`, which stays untouched. Read the comment at the top: it tells you
-what the exercise teaches. Find the bug or the `TODO`, fix it, and **save**.
+Open that `.c` file in your editor. Use the file under `my_exercises/`, not
+the one under `exercises/`. Read the comment at the top: it describes the
+functions, says which step fails, and gives the task. Fix the code and save
+the file.
 
-cmetal notices the save, recompiles, and re-verifies automatically. When it
-passes, the screen turns green and the official solution appears in
-`my_solutions/` so you can compare approaches.
+cmetal sees the change and verifies the exercise again. When the exercise
+passes, cmetal writes the official solution to `my_solutions/`, and you can
+compare it with yours.
 
-## Stuck?
+## Hints
 
-Press `h`. Hints are progressive — the first is the gentlest nudge, and each
-`h` reveals one more, up to the near-answer. Nothing is spoiled unless you ask
-for it. See [Hints and solutions](../guides/hints-and-solutions.md).
+Press `h` to see a hint. Each press shows one more hint. The first hint is a
+question, and the last one is close to the answer. See
+[Hints and solutions](../guides/hints-and-solutions.md).
 
-## Move around
+## Keys
 
-| Key | Action                |
-|-----|-----------------------|
-| `n` | Next exercise         |
-| `p` | Previous exercise     |
-| `h` | Show the next hint    |
-| `l` | List all exercises    |
-| `r` | Re-run the current one|
-| `q` | Quit                  |
+| Key | Action                    |
+|-----|---------------------------|
+| `n` | Next exercise             |
+| `p` | Previous exercise         |
+| `h` | Show the next hint        |
+| `l` | List all exercises        |
+| `r` | Run the current one again |
+| `q` | Quit                      |
 
-Progress is saved to `.cmetal-state.txt` and persists across sessions — quit
-any time and `cmetal` picks up where you left off.
+cmetal saves your progress in `.cmetal-state.txt`. You can quit at any time,
+and the next `cmetal` continues from the same exercise.
 
-## Coming back later
+## Later sessions
 
 ```bash
-cmetal                    # resume where you left off
-cmetal list               # see every exercise and your progress
-cmetal solution pointers2 # re-open a solution you've already earned
-cmetal reset              # wipe progress, restore pristine exercises
+cmetal                    # continue from the last exercise
+cmetal list               # list every exercise and your progress
+cmetal solution pointers2 # show the solution of an exercise that you solved
+cmetal reset              # delete the progress and restore the exercises
 ```
 
-The full command surface is in [The CLI](../guides/cli.md).
+[The CLI](../guides/cli.md) lists every command.
 
 ## Next
 
-- [Watch mode: the core loop](../guides/watch-mode.md) — how save-driven
-  verification actually works.
-- [The curriculum](../reference/curriculum.md) — the 62 exercises and what each
-  one teaches.
+- [Watch mode](../guides/watch-mode.md) describes how cmetal verifies a file
+  when you save it.
+- [The curriculum](../reference/curriculum.md) lists the 62 exercises and the
+  subject of each one.

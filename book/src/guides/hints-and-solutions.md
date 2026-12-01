@@ -1,45 +1,35 @@
 # Hints and solutions
 
-cmetal is built so you can get exactly as much help as you want, and no more.
-Two mechanisms — progressive hints and earned solutions — sit on a spectrum
-from "gentle nudge" to "here is the answer", and you control where on it you
-land.
+cmetal gives help in two forms: hints that you ask for one at a time, and the
+solution of an exercise after you solve it.
 
-## Progressive hints
+## Hints
 
-Every exercise ships a ladder of hints, ordered from the gentlest nudge to
-almost the full answer. In watch mode, press `h` to reveal the first. Press `h`
-again for the next. Hints **accumulate** on screen — you never lose an earlier
-one — and you decide how far down the ladder to go.
+Every exercise has a list of hints. The first hint is a question, the next one
+names the cause, and the last one is close to the fix. In watch mode, press
+`h` to see the first hint, and press `h` again for the next one. The earlier
+hints stay on the screen.
 
-From the CLI you can ask for a specific depth without entering watch mode:
+The CLI shows hints without watch mode:
 
 ```bash
 cmetal hint pointers1              # first hint
 cmetal hint pointers1 --level 2    # first two hints
 ```
 
-The idea is deliberate: a good first hint reframes the problem
-("`sizeof` on a pointer gives the pointer size, not the array size") rather than
-handing you the fix. Reach for the next one only when the current one hasn't
-unstuck you.
+## Solutions
 
-## Earned solutions
+When an exercise passes, cmetal writes its official solution to
+`my_solutions/`. You can then compare your fix with the reference. An exercise
+often has more than one correct fix.
 
-When an exercise passes, its official solution unlocks in `my_solutions/`. This
-is the moment to compare: your fix against the reference, side by side. There is
-often more than one correct answer, and seeing a second one is where a lot of
-the learning happens.
+- **cmetal shows a solution only after you solve the exercise.** The file is
+  not in `my_solutions/` before that.
+- **The repository stores the solutions obfuscated**, as `.c.enc` files. A
+  reader of the repository does not see an answer by accident. cmetal decodes
+  a solution into `my_solutions/` when its exercise passes.
 
-Two design choices keep this honest:
-
-- **Solutions unlock only after you solve the exercise.** You can't peek your
-  way past a problem — the file simply isn't there until you've earned it.
-- **Solutions are stored obfuscated on disk** (`.c.enc` files), so casually
-  browsing the repository on GitHub or in your editor never spoils an answer.
-  cmetal decodes the one you earned into `my_solutions/` when you pass.
-
-To re-open a solution you've already earned:
+To see the solution of an exercise that you solved:
 
 ```bash
 cmetal solution pointers2
@@ -47,19 +37,21 @@ cmetal solution pointers2
 
 ## Starting over
 
-To redo a single exercise — pristine file back, marked pending again,
-everything else kept:
+To do one exercise again:
 
 ```bash
 cmetal reset pointers1
 ```
 
-For a clean slate — pristine exercises, no revealed solutions, progress
-reset — use it without a name:
+This restores the pristine file of that exercise and marks the exercise as
+not solved. It keeps the rest of your progress.
+
+To start the whole course again:
 
 ```bash
 cmetal reset
 ```
 
-That restores `my_exercises/` from the pristine `exercises/` and clears
-`.cmetal-state.txt`. Your workspace (or checkout) is otherwise untouched.
+This restores `my_exercises/` from `exercises/`, removes the solutions that
+cmetal showed you, and clears `.cmetal-state.txt`. It does not change
+anything else in your workspace or checkout.

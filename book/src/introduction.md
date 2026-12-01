@@ -3,18 +3,16 @@
 **A self-contained learning environment for advanced C, taught by fixing
 broken code.**
 
-C is taught everywhere, but almost always up to the point where a program
-*compiles*. The hard part of the language starts after that: undefined
-behavior, aliasing, the lifetime of memory, `const` discipline, error handling
-that survives a real call chain. Books explain these; almost nothing lets you
-*practice* them with immediate feedback. That is the gap cmetal fills — the way
-[rustlings](https://github.com/rust-lang/rustlings) did for Rust, but for the
-parts of C that actually hurt.
+Most C courses stop when a program compiles. The difficult topics of the
+language come after that point: undefined behavior, aliasing, the lifetime of
+memory, the use of `const`, and error handling across several function calls.
+Books explain these topics. cmetal lets you practice them: it gives you
+programs with defects and checks your fixes.
+[rustlings](https://github.com/rust-lang/rustlings) does the same for Rust.
 
-Each exercise is a `.c` file with a real bug or a `TODO`. You open it, fix it,
-and save. cmetal recompiles, runs the binary — and the tests and sanitizers
-where the exercise calls for them — and tells you, in seconds, whether you got
-it right.
+Each exercise is a `.c` file with a defect. You open it, fix it and save it.
+cmetal compiles the file again and runs the program. It also runs the tests
+and the sanitizers, where the exercise has them. Then it reports the result.
 
 ```text
   Exercise: 02_memory/memory2
@@ -26,41 +24,43 @@ it right.
   Press [h] for a hint.
 ```
 
-Fix it, save, and the same screen turns green — and the official solution
-unlocks in `my_solutions/` so you can compare it with yours.
+When the exercise passes, cmetal writes the official solution to
+`my_solutions/`, and you can compare it with yours.
 
-## The loop
+## How you work
 
-1. Run `cmetal init`, then `cmetal` from the workspace it creates (a git
-   clone of the repository works the same way). Your working copies live
-   in `my_exercises/`; the originals in `exercises/` stay pristine.
-2. Open the exercise's `.c` file in your editor. Fix the bug.
-3. Save. cmetal recompiles and re-verifies automatically — [watch
-   mode](guides/watch-mode.md) is the core experience.
-4. Stuck? Press `h` for [progressive hints](guides/hints-and-solutions.md).
-5. Green? The solution unlocks. On to the next.
+1. Run `cmetal init`, and then run `cmetal` in the workspace that it creates.
+   A git clone of the repository works in the same way. Your working copies
+   are in `my_exercises/`. cmetal does not change the originals in
+   `exercises/`.
+2. Open the `.c` file of the exercise in your editor and fix the defect.
+3. Save the file. cmetal verifies it again. This is
+   [watch mode](guides/watch-mode.md).
+4. If you need help, press `h` for a
+   [hint](guides/hints-and-solutions.md).
+5. When the exercise passes, cmetal shows the solution. Press `n` for the next
+   exercise.
 
-## What it is for
+## What cmetal offers
 
-- **Deliberate practice on hard C.** 62 exercises across 20 topics, from
-  pointer decay to hash tables, garbage collection and bytecode, each built
-  around a bug you will actually meet in production code. See
+- **Practice on advanced C.** cmetal has 62 exercises across 20 topics, from
+  pointer decay to hash tables, garbage collection and bytecode. Each exercise
+  has a defect of a kind that occurs in production code. See
   [the curriculum](reference/curriculum.md).
-- **Real toolchains, not a sandbox.** gcc and clang, AddressSanitizer and
-  UBSan — the tools you use at work. [Choosing a
-  compiler](guides/choosing-a-compiler.md).
-- **A curriculum you can extend.** Adding an exercise is writing a broken
-  program, its fix, and a few hints; one script gatekeeps quality. See
-  [Contributing an exercise](guides/contributing.md).
+- **Your own toolchain.** cmetal uses the gcc or clang of your system, with
+  AddressSanitizer and UBSan. See
+  [Choosing a compiler](guides/choosing-a-compiler.md).
+- **A curriculum that you can extend.** A new exercise is a program with a
+  defect, its tests, its fix and a few hints. One script checks every
+  exercise. See [Contributing an exercise](guides/contributing.md).
 
-## What it is not
+## What cmetal is not
 
 The goal is not to teach every corner of C, but the C that appears in
-production systems. cmetal is not a C course from zero, not a C++ tutor, and
-not an IDE or build system. It assumes you know C syntax and want to get good
-at the parts that bite. It is a sharp tool for one job: deliberate practice on advanced C. Where
-that line moves next is tracked in the [roadmap](project/roadmap.md).
+production systems. cmetal is not a C course for beginners, not a C++ course,
+and not an IDE or a build system. It assumes that you know the syntax of C.
+The [roadmap](project/roadmap.md) describes the planned changes.
 
-The CLI is written in Rust for a fast experience on Linux and macOS; the
-exercises are pure C11. (On Windows, use WSL: native toolchains lack the
-sanitizers the exercises rely on.)
+The CLI is written in Rust and runs on Linux and macOS. The exercises are
+C11. On Windows, use WSL: the native toolchains do not have the sanitizers
+that the exercises need.

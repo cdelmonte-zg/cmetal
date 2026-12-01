@@ -1,37 +1,44 @@
-// capstone3.c - Loading a binary format: own what you keep
+// capstone3.c - Loading a binary format
 //
-// capstone2's view borrows from the file buffer — fine while the
-// buffer lives, useless the moment it is freed or reused. A LOADER
-// crosses that lifetime boundary: it validates (given correct, the
-// previous exercise's discipline) and then copies everything it keeps
-// into memory the chunk OWNS, decoding the constants into doubles on
-// the way. From that point the file buffer is dead weight: free it,
-// reuse it, the chunk must not care.
+// chunk_load reads a chunk file from a buffer and fills a
+// Chunk. The Chunk keeps its own copies of the constants and
+// of the code, so the caller can free or reuse the buffer
+// after the call. chunk_free releases a Chunk.
 //
-// This loader half-commits, one mindset with two symptoms:
-//   1. the constants are dutifully copied — but the code is
-//      "borrowed" from the buffer ("it's just bytes, they're right
-//      there"). Overwrite or free the buffer and the chunk's code
-//      changes under it (the demo frees the buffer and lets ASan
-//      catch the read);
-//   2. chunk_free, consistent with that mindset, frees only the
-//      constants. Once the code IS an owned copy, that is a leak of
-//      every loaded chunk's code (the leak sanitizer counts it at
-//      demo exit).
+// The format of a chunk file, where n is const_count and m is
+// code_len. Every integer is little-endian.
 //
-// Contract: after chunk_load returns LOAD_OK, the chunk is
-// independent of the buffer — its constants and code live in
-// allocations the chunk owns, released by chunk_free. Allocation
-// failures return ERR_ALLOC with nothing leaked and the chunk
-// unchanged (allocations go through CMETAL_MALLOC). Empty chunks —
-// zero constants, zero code bytes — are valid files: malloc(0) may
-// return NULL without meaning failure, so allocate only when there
-// is something to copy.
+//   offset      size   field
+//   0           4      the bytes "CMBC"
+//   4           2      version, currently 1
+//   6           2      const_count, the number of constants
+//   8           8 * n  the constants, as the bits of a double
+//   8 + 8 * n   4      code_len, the number of code bytes
+//   12 + 8 * n  m      the code
 //
-// (Editorial note: "parse, then keep pointers into the input" is how
-// configuration loaders and message routers acquire lifetime bugs.
-// Copy at the border or document the borrow — this loader claims to
-// copy, so it must.)
+// Configuration loaders and message routers make the same
+// choice between pointers into their input and copies of it.
+//
+// The contract:
+// - After chunk_load returns LOAD_OK, the Chunk does not
+//   depend on the buffer.
+// - chunk_free frees all the memory that chunk_load
+//   allocated.
+// - chunk_load returns ERR_ALLOC if an allocation fails. It
+//   then frees what it has already allocated, and it does
+//   not change *out.
+// - A file with no constants and no code is valid.
+//   chunk_load returns LOAD_OK for it and allocates no
+//   memory.
+// - The functions allocate with CMETAL_MALLOC. The tests use
+//   CMETAL_MALLOC to make an allocation fail.
+//
+// The checks on the file at the start of chunk_load are
+// correct.
+//
+// main may appear to work. Two tests fail.
+//
+// TODO: fix chunk_load and chunk_free.
 
 #include <stdio.h>
 #include <stdint.h>
@@ -56,15 +63,18 @@ typedef struct {
 #define CHUNK_MAGIC "CMBC"
 #define CHUNK_VERSION 1
 
+// read_u16_le returns the 16-bit integer in p[0] and p[1].
 static inline uint16_t read_u16_le(const uint8_t *p) {
     return (uint16_t)(p[0] | (p[1] << 8));
 }
 
+// read_u32_le returns the 32-bit integer in p[0] to p[3].
 static inline uint32_t read_u32_le(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+// read_u64_le returns the 64-bit integer in p[0] to p[7].
 static inline uint64_t read_u64_le(const uint8_t *p) {
     uint64_t v = 0;
     for (int i = 0; i < 8; i++) {
@@ -73,17 +83,16 @@ static inline uint64_t read_u64_le(const uint8_t *p) {
     return v;
 }
 
+// bits_to_double returns the double that has the bits b.
 static inline double bits_to_double(uint64_t b) {
     double d;
     memcpy(&d, &b, sizeof d);
     return d;
 }
 
-// Validates and loads buf into an owning chunk. Returns LOAD_OK or
-// the specific error; on error the chunk is unchanged and nothing is
-// leaked.
+// The contract of chunk_load is at the top of the file.
 int chunk_load(const uint8_t *buf, size_t len, Chunk *out) {
-    /* validation: capstone2's border discipline, given correct */
+    // The checks on the file.
     if (len < 8) {
         return ERR_TRUNCATED;
     }
@@ -109,24 +118,22 @@ int chunk_load(const uint8_t *buf, size_t len, Chunk *out) {
         return ERR_TRUNCATED;
     }
 
-    /* the lifetime crossing: copy what the chunk keeps. malloc(0)
-     * may return NULL without meaning failure, so allocate only when
-     * there is something to copy. */
+    // The copy of the constants. malloc(0) can return NULL
+    // without an error, so the function allocates only when
+    // there is something to copy.
     double *consts = NULL;
     if (const_count > 0) {
-        consts = CMETAL_MALLOC((size_t)const_count * sizeof(*consts));
+        size_t bytes = (size_t)const_count * sizeof(*consts);
+        consts = CMETAL_MALLOC(bytes);
         if (!consts) {
             return ERR_ALLOC;
         }
         for (size_t i = 0; i < const_count; i++) {
-            consts[i] = bits_to_double(read_u64_le(buf + consts_off + i * 8));
+            const uint8_t *p = buf + consts_off + i * 8;
+            consts[i] = bits_to_double(read_u64_le(p));
         }
     }
 
-    // BUG: the code is "borrowed" straight from the buffer — the
-    // loaded chunk claims to be independent of it, and is not. The
-    // code must be an owned copy too (and if THAT allocation fails,
-    // the constants above must be released before returning).
     out->consts = consts;
     out->const_count = const_count;
     out->code = (uint8_t *)(buf + off);
@@ -134,18 +141,15 @@ int chunk_load(const uint8_t *buf, size_t len, Chunk *out) {
     return LOAD_OK;
 }
 
+// chunk_free frees the memory of c and makes c empty.
 void chunk_free(Chunk *c) {
     free(c->consts);
-    // BUG: consistent with the borrow above, the code is not freed.
-    // Once the code is an owned copy, this leaks it for every chunk
-    // ever loaded.
     c->consts = NULL;
     c->const_count = 0;
     c->code = NULL;
     c->code_len = 0;
 }
 
-#ifndef TEST
 int main(void) {
     static const uint8_t file[] = {
         'C', 'M', 'B', 'C', 0x01, 0x00, 0x01, 0x00,
@@ -165,110 +169,12 @@ int main(void) {
         return 1;
     }
 
-    // The chunk claims independence: the file buffer goes away.
+    // main frees the buffer and then uses the chunk.
     free(buf);
 
-    // With borrowed code this reads freed memory — ASan points here.
-    printf("code[0] after the buffer is gone: %d (expected 1)\n", c.code[0]);
+    printf("code[0] after free(buf): %d (expected 1)\n",
+           c.code[0]);
 
-    // And chunk_free must release everything the load allocated — the
-    // leak sanitizer audits the exit.
     chunk_free(&c);
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-static const uint8_t GOOD[] = {
-    'C', 'M', 'B', 'C', 0x01, 0x00, 0x01, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF8, 0x3F,
-    0x03, 0x00, 0x00, 0x00,
-    1, 0, 0
-};
-
-TEST(test_load_decodes_the_chunk) {
-    Chunk c = { NULL, 0, NULL, 0 };
-    ASSERT_EQ(chunk_load(GOOD, sizeof(GOOD), &c), LOAD_OK);
-    ASSERT_EQ(c.const_count, 1u);
-    ASSERT(c.consts[0] == 1.5);
-    ASSERT_EQ(c.code_len, 3u);
-    ASSERT_EQ(c.code[0], 1);
-    chunk_free(&c);
-}
-
-TEST(test_loaded_chunk_is_independent_of_the_buffer) {
-    // Load, then trash the buffer: an owning chunk must not notice.
-    uint8_t buf[sizeof(GOOD)];
-    memcpy(buf, GOOD, sizeof(GOOD));
-    Chunk c = { NULL, 0, NULL, 0 };
-    ASSERT_EQ(chunk_load(buf, sizeof(buf), &c), LOAD_OK);
-    memset(buf, 0xAA, sizeof(buf));
-    ASSERT(c.consts[0] == 1.5);
-    ASSERT_EQ(c.code[0], 1);
-    ASSERT_EQ(c.code[1], 0);
-    ASSERT_EQ(c.code[2], 0);
-    chunk_free(&c);
-}
-
-TEST(test_validation_still_guards_the_border) {
-    uint8_t file[sizeof(GOOD)];
-    memcpy(file, GOOD, sizeof(GOOD));
-    file[0] = 'X';
-    Chunk c = { NULL, 0, NULL, 0 };
-    ASSERT_EQ(chunk_load(file, sizeof(file), &c), ERR_BAD_MAGIC);
-    memcpy(file, GOOD, sizeof(GOOD));
-    file[16] = 0xFF; /* code_len larger than the buffer */
-    ASSERT_EQ(chunk_load(file, sizeof(file), &c), ERR_TRUNCATED);
-}
-
-TEST(test_allocation_failure_is_clean) {
-    Chunk c = { NULL, 0, NULL, 0 };
-    cmetal_fail_next_alloc();
-    ASSERT_EQ(chunk_load(GOOD, sizeof(GOOD), &c), ERR_ALLOC);
-    ASSERT(c.consts == NULL);
-    ASSERT(c.code == NULL);
-    cmetal_alloc_reset();
-}
-
-TEST(test_second_allocation_failure_unwinds_cleanly) {
-    // The interesting failure: constants allocated, code allocation
-    // fails. The constants must be released and the chunk untouched.
-    // The sentinel values are never dereferenced — they only prove
-    // that chunk_load did not write to out on the failure path.
-    Chunk sentinel = {
-        (double *)(uintptr_t)0x1, 7, (uint8_t *)(uintptr_t)0x2, 9
-    };
-    Chunk c = sentinel;
-    cmetal_allocs_until_fail = 1; /* first succeeds, second fails */
-    ASSERT_EQ(chunk_load(GOOD, sizeof(GOOD), &c), ERR_ALLOC);
-    ASSERT(c.consts == sentinel.consts);
-    ASSERT_EQ(c.const_count, sentinel.const_count);
-    ASSERT(c.code == sentinel.code);
-    ASSERT_EQ(c.code_len, sentinel.code_len);
-    cmetal_alloc_reset();
-}
-
-TEST(test_empty_chunk_is_a_valid_file) {
-    // Zero constants, zero code bytes: the format allows it, and
-    // malloc(0) returning NULL must not be mistaken for failure.
-    static const uint8_t empty[] = {
-        'C', 'M', 'B', 'C', 0x01, 0x00, 0x00, 0x00, /* 0 constants */
-        0x00, 0x00, 0x00, 0x00                      /* code_len 0 */
-    };
-    Chunk c = { NULL, 0, NULL, 0 };
-    ASSERT_EQ(chunk_load(empty, sizeof(empty), &c), LOAD_OK);
-    ASSERT_EQ(c.const_count, 0u);
-    ASSERT_EQ(c.code_len, 0u);
-    chunk_free(&c); /* free(NULL) is defined: this must be safe */
-}
-
-int main(void) {
-    RUN_TEST(test_load_decodes_the_chunk);
-    RUN_TEST(test_loaded_chunk_is_independent_of_the_buffer);
-    RUN_TEST(test_validation_still_guards_the_border);
-    RUN_TEST(test_allocation_failure_is_clean);
-    RUN_TEST(test_second_allocation_failure_unwinds_cleanly);
-    RUN_TEST(test_empty_chunk_is_a_valid_file);
-    TEST_REPORT();
-}
-#endif

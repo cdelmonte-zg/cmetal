@@ -1,26 +1,28 @@
-// tagged3.c - Ownership across variants: copies and transitions
+// tagged3.c - Ownership in a tagged union
 //
-// A tagged union whose variants OWN memory has two moments of truth:
-//   - COPYING it: a struct assignment copies the pointer, not the
-//     buffer — two owners for one allocation, and the second free is a
-//     double free (the demo performs it; ASan names it);
-//   - CHANGING its variant: overwriting a text slot with a number
-//     without releasing the old buffer leaks it — the transition is
-//     where the old payload's lifetime ends, so the transition must
-//     free it.
+// Attr is a tagged union that holds nothing, a number or a
+// text. A text value owns its copy of the string. attr_copy
+// copies an Attr. attr_set_number and attr_set_text replace
+// the value of an Attr.
 //
-// Contract:
-//   - attr_copy produces an INDEPENDENT deep copy; it returns 0, or -1
-//     if allocation fails, leaving *dst untouched. (Allocation goes
-//     through CMETAL_MALLOC, so the tests can force that failure: a
-//     shallow copy that allocates nothing cannot honor this contract.)
-//   - attr_set_number / attr_set_text release the previous payload
-//     before installing the new one.
+// A spreadsheet cell, a property in a user interface and a
+// field of a database row are values of this kind: the type
+// of the value can change over time.
 //
-// (Editorial note: this is any reusable slot that changes type over
-// time — a spreadsheet cell, a UI property, a cache entry, a database
-// row field. An interpreter's variables behave the same way, but
-// nothing here requires one.)
+// The contract of the functions:
+// - After attr_copy, *dst and *src are independent. The
+//   caller can free both.
+// - attr_copy returns 0. It returns -1, and does not change
+//   *dst, if an allocation fails.
+// - attr_set_number and attr_set_text release the memory
+//   that the old value owns. attr_set_text keeps the old
+//   value if the allocation fails.
+// - The functions allocate with CMETAL_MALLOC. The tests use
+//   CMETAL_MALLOC to make an allocation fail.
+//
+// main may crash. Two tests fail.
+//
+// TODO: fix attr_copy, attr_set_number and attr_set_text.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,19 +39,22 @@ typedef struct {
     AttrType type;
     union {
         double number;
-        char *text; /* owned, heap-allocated */
+        char *text; /* The value owns this string. */
     } as;
 } Attr;
 
+// attr_none returns a value of type ATTR_NONE.
 Attr attr_none(void) {
     return (Attr){.type = ATTR_NONE};
 }
 
+// attr_number returns a value that holds the number n.
 Attr attr_number(double n) {
     return (Attr){.type = ATTR_NUMBER, .as.number = n};
 }
 
-// Owns a copy of s; returns ATTR_NONE if allocation fails.
+// attr_text returns a value that owns a copy of s. It
+// returns an ATTR_NONE value if the allocation fails.
 Attr attr_text(const char *s) {
     size_t len = strlen(s);
     char *copy = CMETAL_MALLOC(len + 1);
@@ -60,6 +65,8 @@ Attr attr_text(const char *s) {
     return (Attr){.type = ATTR_TEXT, .as.text = copy};
 }
 
+// attr_free releases the memory that a owns and sets a to
+// ATTR_NONE.
 void attr_free(Attr *a) {
     if (a->type == ATTR_TEXT) {
         free(a->as.text);
@@ -67,26 +74,19 @@ void attr_free(Attr *a) {
     *a = attr_none();
 }
 
-// Deep copy: *dst becomes an independent copy of *src.
-// Returns 0 on success; -1 if allocation fails (*dst untouched).
+// The contract of attr_copy is at the top of the file.
 int attr_copy(Attr *dst, const Attr *src) {
-    // BUG: a struct assignment copies the text POINTER — src and dst
-    // now both "own" the same buffer, and freeing both is a double
-    // free. A deep copy must allocate.
     *dst = *src;
     return 0;
 }
 
-// Replaces whatever the slot holds with a number.
+// The contract of attr_set_number is at the top of the file.
 void attr_set_number(Attr *a, double n) {
-    // BUG: if the slot held text, the old buffer is never released —
-    // the variant transition is exactly where its lifetime ends.
     a->type = ATTR_NUMBER;
     a->as.number = n;
 }
 
-// Replaces whatever the slot holds with an owned copy of s
-// (keeps the old value if allocation fails).
+// The contract of attr_set_text is at the top of the file.
 void attr_set_text(Attr *a, const char *s) {
     size_t len = strlen(s);
     char *copy = CMETAL_MALLOC(len + 1);
@@ -94,16 +94,12 @@ void attr_set_text(Attr *a, const char *s) {
         return;
     }
     memcpy(copy, s, len + 1);
-    // BUG: same leak — the previous payload is dropped on the floor.
     a->type = ATTR_TEXT;
     a->as.text = copy;
 }
 
-#ifndef TEST
 int main(void) {
-    // A copy must be independent: freeing both the original and the
-    // copy is the whole point of a DEEP copy — and a double free with
-    // a shallow one.
+    // label and copy must be independent: main frees both.
     Attr label = attr_text("total");
     Attr copy = attr_none();
     if (attr_copy(&copy, &label) != 0) {
@@ -113,9 +109,8 @@ int main(void) {
     attr_free(&label);
     attr_free(&copy);
 
-    // A transition ends the old payload's lifetime: this slot goes
-    // text -> number, and the text buffer must be released — the
-    // sanitizer's leak check watches the exit.
+    // slot changes from a text to a number. attr_set_number
+    // must release the text.
     Attr slot = attr_text("temporary");
     attr_set_number(&slot, 42.0);
     printf("slot: %g\n", slot.as.number);
@@ -123,70 +118,3 @@ int main(void) {
 
     return 0;
 }
-#else
-#include "cmetal_test.h"
-
-TEST(test_copy_is_deep) {
-    Attr a = attr_text("shared?");
-    Attr b = attr_none();
-    ASSERT_EQ(attr_copy(&b, &a), 0);
-    ASSERT_EQ(b.type, ATTR_TEXT);
-    ASSERT(a.as.text != b.as.text); /* different buffers */
-    ASSERT_STR_EQ(b.as.text, "shared?");
-    attr_free(&a);
-    ASSERT_STR_EQ(b.as.text, "shared?"); /* survives the original */
-    attr_free(&b);
-}
-
-TEST(test_copy_failure_leaves_dst_untouched) {
-    // A deep copy of text MUST allocate: force that allocation to fail
-    // and the contract requires -1 with *dst untouched. A shallow copy
-    // allocates nothing, "succeeds", and fails this test.
-    Attr a = attr_text("needs a buffer");
-    Attr b = attr_number(7.0);
-    cmetal_fail_next_alloc();
-    ASSERT_EQ(attr_copy(&b, &a), -1);
-    ASSERT_EQ(b.type, ATTR_NUMBER);
-    ASSERT(b.as.number == 7.0);
-    attr_free(&a);
-}
-
-TEST(test_copy_of_number_needs_no_allocation) {
-    Attr a = attr_number(3.5);
-    Attr b = attr_none();
-    cmetal_fail_next_alloc();
-    ASSERT_EQ(attr_copy(&b, &a), 0); /* nothing to allocate */
-    cmetal_alloc_reset();
-    ASSERT_EQ(b.type, ATTR_NUMBER);
-    ASSERT(b.as.number == 3.5);
-}
-
-TEST(test_transitions_replace_the_value) {
-    Attr slot = attr_text("old");
-    attr_set_number(&slot, 1.5);
-    ASSERT_EQ(slot.type, ATTR_NUMBER);
-    ASSERT(slot.as.number == 1.5);
-    attr_set_text(&slot, "new");
-    ASSERT_EQ(slot.type, ATTR_TEXT);
-    ASSERT_STR_EQ(slot.as.text, "new");
-    attr_free(&slot);
-}
-
-TEST(test_set_text_keeps_old_value_on_failure) {
-    Attr slot = attr_text("keep me");
-    cmetal_fail_next_alloc();
-    attr_set_text(&slot, "never arrives");
-    ASSERT_EQ(slot.type, ATTR_TEXT);
-    ASSERT_STR_EQ(slot.as.text, "keep me");
-    attr_free(&slot);
-}
-
-int main(void) {
-    RUN_TEST(test_copy_is_deep);
-    RUN_TEST(test_copy_failure_leaves_dst_untouched);
-    RUN_TEST(test_copy_of_number_needs_no_allocation);
-    RUN_TEST(test_transitions_replace_the_value);
-    RUN_TEST(test_set_text_keeps_old_value_on_failure);
-    TEST_REPORT();
-}
-#endif

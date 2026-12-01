@@ -355,6 +355,9 @@ mod tests {
         let info = make_info(name);
         Exercise {
             path: PathBuf::from(format!("/tmp/{name}.c")),
+            test_path: PathBuf::from(format!("/tmp/{name}_test.c")),
+            pristine_path: PathBuf::from("/nonexistent.c"),
+            legacy_marker: PathBuf::from("/nonexistent/legacy"),
             solution_path: PathBuf::from(format!("/tmp/{name}_sol.c")),
             reveal_path: PathBuf::from(format!("/tmp/{name}_revealed.c")),
             supported: true,

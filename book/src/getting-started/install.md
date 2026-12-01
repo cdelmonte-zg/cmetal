@@ -4,41 +4,41 @@
 
 # Install
 
-The `cmetal` binary carries the whole course: install it, run `cmetal
-init`, and you have a private workspace with every exercise — no git,
-no clone. (Contributors still work from the repository; see
-[Contributing](../guides/contributing.md).) Pick whichever route gets
-you the binary.
+The `cmetal` binary contains the whole course. After you install it,
+`cmetal init` creates a workspace with every exercise. You do not need git or
+a clone of the repository. Contributors work from the repository: see
+[Contributing](../guides/contributing.md).
 
 ## Prerequisites
 
-- **gcc and/or clang** with C11 support — the exercises are compiled with your
-  system toolchain. cmetal uses gcc by default; start it with
-  `--compiler clang` to work with clang instead (see
+- **gcc or clang** with C11 support. cmetal compiles the exercises with the
+  toolchain of your system. It uses gcc by default. Start it with
+  `--compiler clang` to use clang (see
   [Choosing a compiler](../guides/choosing-a-compiler.md)).
-- **git and a Rust toolchain** — only to contribute, or to install via
-  Cargo / build from source; learning needs neither.
+- **git and a Rust toolchain**, only if you contribute, install with Cargo or
+  build from source.
 
-## Option 1 — Homebrew (macOS, Linux)
+## Option 1: Homebrew (macOS, Linux)
 
-No Rust required.
+This option does not need Rust.
 
 ```bash
 brew install cdelmonte-zg/tap/cmetal
 ```
 
-## Option 2 — Cargo (crates.io)
+## Option 2: Cargo (crates.io)
 
-With a Rust toolchain installed:
+This option needs a Rust toolchain.
 
 ```bash
 cargo install cmetal
 ```
 
-## Option 3 — prebuilt binary
+## Option 3: prebuilt binary
 
-No Rust required. Download the archive for your platform from the
-[latest release](https://github.com/cdelmonte-zg/cmetal/releases/latest), then:
+This option does not need Rust. Download the archive for your platform from
+the [latest release](https://github.com/cdelmonte-zg/cmetal/releases/latest),
+and then run:
 
 ```bash
 tar -xzf cmetal-<version>-<target>.tar.gz
@@ -46,10 +46,10 @@ sudo mv cmetal-<version>-<target>/cmetal /usr/local/bin/
 ```
 
 > **macOS:** the binaries are not code-signed yet. If Gatekeeper blocks the
-> first run, clear the quarantine flag:
+> first run, remove the quarantine flag:
 > `xattr -d com.apple.quarantine $(which cmetal)`.
 
-## Option 4 — build from source
+## Option 4: build from source
 
 ```bash
 git clone https://github.com/cdelmonte-zg/cmetal.git
@@ -59,17 +59,16 @@ cargo install --path .
 
 ## Get the exercises
 
-The binary embeds the full curriculum: however you installed it, the
-shortest path is a self-contained workspace —
+The binary contains the curriculum. Create a workspace from it:
 
 ```bash
-cmetal init my-cmetal-course   # or just `cmetal init`
+cmetal init my-cmetal-course   # or `cmetal init`
 cd my-cmetal-course
 cmetal
 ```
 
-Cloning the repository works exactly the same way and remains the route
-for contributing exercises or following unreleased changes:
+A clone of the repository works in the same way. Use a clone to contribute
+exercises or to follow changes that are not released yet:
 
 ```bash
 git clone https://github.com/cdelmonte-zg/cmetal.git
@@ -77,40 +76,43 @@ cd cmetal
 cmetal
 ```
 
-Either way, on first run cmetal copies the exercises into `my_exercises/` —
-that is where you work. Head to the [Quickstart](quickstart.md).
+In both cases cmetal copies the exercises into `my_exercises/` on the first
+run, and you work there. Continue with the [Quickstart](quickstart.md).
 
 ## Upgrade
 
-New exercises ship with the binary. Upgrade it, matching how you
-installed it:
+New exercises come with a new binary. Upgrade the binary in the way in which
+you installed it:
 
 ```bash
 brew upgrade cmetal              # Homebrew
-cargo install cmetal             # crates.io (picks up the newest release)
+cargo install cmetal             # crates.io (installs the newest release)
 cargo install --path . --force   # built from source
 ```
 
 If you installed a prebuilt binary, download the new archive from the
 [latest release](https://github.com/cdelmonte-zg/cmetal/releases/latest) and
-replace `/usr/local/bin/cmetal` the same way you installed it.
+replace `/usr/local/bin/cmetal`.
 
-Then bring your workspace up to date with the curriculum embedded in
-the new binary:
+Then update your workspace to the curriculum of the new binary:
 
 ```bash
 cd my-cmetal-course
 cmetal update
 ```
 
-`update` never overwrites work you have edited: untouched working
-copies are refreshed, edited ones are kept and reported — compare with
-`cmetal diff <name>` or take the new version with `cmetal reset <name>`.
-(In a git checkout, update with `git pull` instead.)
+`cmetal update` never overwrites a working copy that you edited. It replaces
+the working copies that you did not touch. It keeps the ones that you edited
+and lists them. For each of them, `cmetal diff <name>` shows the differences,
+and `cmetal reset <name>` takes the new version and discards your edits.
+[Exercises from earlier versions](../guides/your-own-tests.md#exercises-from-earlier-versions)
+describes how cmetal checks the copies that it keeps.
+
+In a git checkout, update with `git pull`.
 
 ## Uninstall
 
-Remove the binary, matching how you installed it:
+Remove the binary in the way in which you installed it:
 
 ```bash
 brew uninstall cmetal            # Homebrew
@@ -118,6 +120,5 @@ sudo rm /usr/local/bin/cmetal    # prebuilt binary
 cargo uninstall cmetal           # crates.io or built from source
 ```
 
-Everything else — your progress, `my_exercises/`, revealed solutions — lives
-inside your workspace (or clone). Delete that directory and no trace is
-left.
+Your progress, `my_exercises/` and the solutions that cmetal showed you are
+inside your workspace or your clone. Delete that directory to remove them.

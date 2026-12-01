@@ -19,9 +19,54 @@ pub(crate) const RUN_TIMEOUT: Duration = Duration::from_secs(10);
 /// excess.
 const MAX_CAPTURED_OUTPUT: usize = 1_048_576;
 
+/// An exercise file that includes one of these headers holds tests
+/// of its own, written by the learner or left over from the layout
+/// that kept the tests inside the exercise. Kept in sync with
+/// OWN_TEST_MARKERS in scripts/check_exercises.py (a unit test in
+/// compiler.rs enforces the match).
+pub(crate) const OWN_TEST_MARKERS: [&str; 2] = ["cmetal_test.h", "clings_test.h"];
+
+/// Whether a C file includes one of the test headers. Only an
+/// `#include` line counts: the name of the header in a comment or in
+/// a string does not make a file a test file.
+pub(crate) fn holds_tests(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    String::from_utf8_lossy(&bytes).lines().any(|line| {
+        line.trim_start()
+            .strip_prefix('#')
+            .is_some_and(|rest| rest.trim_start().starts_with("include"))
+            && OWN_TEST_MARKERS.iter().any(|marker| line.contains(marker))
+    })
+}
+
+/// Where `cmetal update` records that a working copy was written
+/// against an earlier curriculum and still carries the tests of that
+/// version (see [`Exercise::test_plan`]).
+pub(crate) fn legacy_marker(base_dir: &Path, name: &str) -> PathBuf {
+    base_dir.join(".cmetal").join("legacy").join(name)
+}
+
+/// Which tests decide whether an exercise passes.
+struct TestPlan {
+    /// The tests inside the exercise file.
+    own: bool,
+    /// The tests that cmetal ships next to the pristine exercise.
+    shipped: bool,
+}
+
 pub struct Exercise {
     pub info: ExerciseInfo,
     pub path: PathBuf,
+    /// The tests that cmetal ships for this exercise. They sit next to
+    /// the pristine exercise, outside the learner's working copies.
+    pub test_path: PathBuf,
+    /// The pristine exercise that the working copy was made from.
+    pub pristine_path: PathBuf,
+    /// Present when `cmetal update` kept this working copy from a
+    /// curriculum that had the tests inside the exercise file.
+    pub legacy_marker: PathBuf,
     pub solution_path: PathBuf,
     /// Where the decoded solution is revealed once the exercise is solved.
     pub reveal_path: PathBuf,
@@ -48,10 +93,16 @@ impl Exercise {
         let solution_path = solutions_dir.join(&rel);
         let base_dir = solutions_dir.parent().unwrap_or(solutions_dir);
         let reveal_path = base_dir.join("my_solutions").join(&rel);
+        let test_path = base_dir.join("exercises").join(info.test_rel_path());
+        let pristine_path = base_dir.join("exercises").join(&rel);
+        let legacy_marker = legacy_marker(base_dir, &info.name);
         let supported = info.supports_compiler(compiler);
         Self {
             info,
             path,
+            test_path,
+            pristine_path,
+            legacy_marker,
             solution_path,
             reveal_path,
             supported,
@@ -99,6 +150,80 @@ impl Exercise {
         self.path.exists()
     }
 
+    /// Decides which tests the exercise must pass, or says why it
+    /// has none. Three situations are kept apart:
+    ///
+    /// - The curriculum ships a test file. The shipped tests are
+    ///   required, and the tests that the learner wrote inside the
+    ///   exercise file run in addition. The one exception is a working
+    ///   copy that `cmetal update` kept from a curriculum with the
+    ///   tests inside the exercise file: it is checked with the tests
+    ///   it carries, because the shipped tests belong to a later
+    ///   version of the exercise.
+    /// - The curriculum is from that earlier layout: its pristine
+    ///   exercise holds the tests and there is no test file. The tests
+    ///   inside the working copy are the tests.
+    /// - The test file is missing from a curriculum that should have
+    ///   it. That is a broken installation, and tests written by the
+    ///   learner do not stand in for the shipped ones.
+    fn test_plan(&self) -> std::result::Result<TestPlan, String> {
+        let own = holds_tests(&self.path);
+        if self.test_path.exists() {
+            let legacy_copy = own && self.legacy_marker.exists();
+            return Ok(TestPlan {
+                own,
+                shipped: !legacy_copy,
+            });
+        }
+        if holds_tests(&self.pristine_path) {
+            if own {
+                return Ok(TestPlan {
+                    own: true,
+                    shipped: false,
+                });
+            }
+            return Err(format!(
+                "This workspace holds the curriculum of an earlier version of \
+                 cmetal, which kept the tests inside the exercise file, and \
+                 {} has no tests.\n\
+                 Run `cmetal update` to get the current curriculum, or \
+                 `cmetal reset {}` to get the exercise with its tests back.",
+                self.path.display(),
+                self.name()
+            ));
+        }
+        let repair = if self.legacy_marker.parent().is_some_and(|legacy| {
+            legacy
+                .parent()
+                .is_some_and(|meta| meta.join("manifest.json").exists())
+        }) {
+            "Create a complete workspace with `cmetal init <new directory>` \
+             and copy my_exercises/ and .cmetal-state.txt into it."
+        } else {
+            "In a git checkout, `git restore exercises` brings the file back."
+        };
+        Err(format!(
+            "The tests of this exercise are missing: {}\n\
+             The curriculum files are incomplete. {repair}",
+            self.test_path.display()
+        ))
+    }
+
+    /// Added to a failure of the shipped tests when the exercise file
+    /// holds tests of its own: the file may come from an earlier
+    /// version of the exercise, and the learner decides what to do.
+    fn earlier_version_note(&self) -> String {
+        format!(
+            "\nNote: {} holds tests of its own. If you started it with an \
+             earlier version of cmetal, the exercise has changed since then: \
+             `cmetal diff {name}` shows the differences, and \
+             `cmetal reset {name}` takes the new exercise (it discards your \
+             edits).",
+            self.path.display(),
+            name = self.name()
+        )
+    }
+
     pub fn verify(&self, compiler: &Compiler, build_dir: &Path) -> Result<VerifyResult> {
         std::fs::create_dir_all(build_dir)?;
 
@@ -125,25 +250,74 @@ impl Exercise {
         }
         let run_output = run_result.output.clone();
 
-        // Step 3: Compile and run with tests (if enabled)
+        // Step 3: Tests (if enabled). Two sets can exist: the tests
+        // inside the exercise file, and the tests that cmetal ships
+        // next to the pristine exercise. test_plan() says which of
+        // them this exercise must pass.
+        let mut shipped_tests = false;
         if self.info.test {
-            let test_bin = build_dir.join(format!("{}_test", self.info.name));
-            let result = compiler.compile_with_tests(&self.path, &test_bin, &self.info.flags)?;
-            if !result.success {
-                return Ok(VerifyResult {
-                    success: false,
-                    stage: "test compilation",
-                    output: result.output,
-                });
+            let plan = match self.test_plan() {
+                Ok(plan) => plan,
+                Err(message) => {
+                    return Ok(VerifyResult {
+                        success: false,
+                        stage: "test compilation",
+                        output: message,
+                    });
+                }
+            };
+            shipped_tests = plan.shipped;
+            let note = if plan.own {
+                self.earlier_version_note()
+            } else {
+                String::new()
+            };
+
+            if plan.own {
+                let own_bin = build_dir.join(format!("{}_own_test", self.info.name));
+                let result = compiler.compile_with_tests(&self.path, &own_bin, &self.info.flags)?;
+                if !result.success {
+                    return Ok(VerifyResult {
+                        success: false,
+                        stage: "own test compilation",
+                        output: result.output,
+                    });
+                }
+
+                let own_result = run_binary(&own_bin)?;
+                if !own_result.success {
+                    return Ok(VerifyResult {
+                        success: false,
+                        stage: "own tests",
+                        output: own_result.output,
+                    });
+                }
             }
 
-            let test_result = run_binary(&test_bin)?;
-            if !test_result.success {
-                return Ok(VerifyResult {
-                    success: false,
-                    stage: "tests",
-                    output: test_result.output,
-                });
+            if shipped_tests {
+                let test_bin = build_dir.join(format!("{}_test", self.info.name));
+                let result = compiler.compile_shipped_tests(
+                    &self.test_path,
+                    &self.path,
+                    &test_bin,
+                    &self.info.flags,
+                )?;
+                if !result.success {
+                    return Ok(VerifyResult {
+                        success: false,
+                        stage: "test compilation",
+                        output: result.output + &note,
+                    });
+                }
+
+                let test_result = run_binary(&test_bin)?;
+                if !test_result.success {
+                    return Ok(VerifyResult {
+                        success: false,
+                        stage: "tests",
+                        output: test_result.output + &note,
+                    });
+                }
             }
         }
 
@@ -167,6 +341,35 @@ impl Exercise {
                     stage: "sanitizer check",
                     output: san_result.output,
                 });
+            }
+
+            // The shipped tests run under the sanitizers too: main
+            // rarely reaches every path, and an error path that leaks
+            // or reads out of bounds shows only in the tests.
+            if shipped_tests {
+                let san_test_bin = build_dir.join(format!("{}_san_test", self.info.name));
+                let result = compiler.compile_shipped_tests_with_sanitizers(
+                    &self.test_path,
+                    &self.path,
+                    &san_test_bin,
+                    &self.info.flags,
+                )?;
+                if !result.success {
+                    return Ok(VerifyResult {
+                        success: false,
+                        stage: "sanitizer compilation",
+                        output: result.output,
+                    });
+                }
+
+                let san_test_result = run_binary(&san_test_bin)?;
+                if !san_test_result.success {
+                    return Ok(VerifyResult {
+                        success: false,
+                        stage: "sanitizer check",
+                        output: san_test_result.output,
+                    });
+                }
             }
         }
 
@@ -247,10 +450,44 @@ fn run_binary_with_timeout(path: &Path, timeout: Duration) -> Result<RunResult> 
         });
     }
 
+    // A program that dies from a signal often prints nothing. Name
+    // the signal, so that the learner sees a crash and not an empty
+    // failure.
+    if let Some(signal) = status.and_then(terminating_signal) {
+        if !combined.is_empty() && !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(&describe_signal(signal));
+    }
+
     Ok(RunResult {
         success: status.map(|s| s.success()).unwrap_or(false),
         output: combined,
     })
+}
+
+#[cfg(unix)]
+fn terminating_signal(status: std::process::ExitStatus) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(&status)
+}
+
+#[cfg(not(unix))]
+fn terminating_signal(_status: std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
+/// The sentence that reports a fatal signal. The numbers of these
+/// signals are the same on Linux and on macOS; SIGBUS is 7 on one
+/// and 10 on the other, so it is reported by number only.
+fn describe_signal(signal: i32) -> String {
+    let name = match signal {
+        4 => " (SIGILL, illegal instruction)",
+        6 => " (SIGABRT, the program called abort)",
+        8 => " (SIGFPE, arithmetic error such as a division by zero)",
+        11 => " (SIGSEGV, invalid memory access)",
+        _ => "",
+    };
+    format!("The program crashed: it was killed by signal {signal}{name}.")
 }
 
 #[derive(Default)]

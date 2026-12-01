@@ -20,11 +20,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test the checker
+        run: python3 -m unittest discover -s scripts -p "test_*.py"
+
       # Every exercise must FAIL as shipped and every solution must PASS,
-      # replicating Exercise::verify() exactly (per-exercise test/sanitizers/
-      # flags from info.toml). Catches exercises pushed in their solved state.
-      # Exercises with `compilers = [...]` restrictions are skipped on the
-      # other compiler; their solutions are verified everywhere.
+      # with the stages of Exercise::verify() and the per-exercise
+      # test/sanitizers/flags settings from info.toml. The script also
+      # checks the texts: line width, the test file of every exercise,
+      # and the problem sentence of every header against the step that
+      # really fails. Exercises with `compilers = [...]` restrictions
+      # are skipped on the other compiler; their solutions are verified
+      # everywhere.
       - name: Check exercise invariant
         run: python3 scripts/check_exercises.py --compiler ${{ matrix.compiler }}
 
@@ -78,34 +84,20 @@ jobs:
       - name: cargo test
         run: cargo test
 
-      - name: Unpack solutions
-        run: python3 scripts/solutions_codec.py unpack --to /tmp/solutions_plain
+      # check_exercises.py reads info.toml with tomllib, which needs
+      # Python 3.11 or later.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
+      # Every solution must pass the full verification with both
+      # compilers on this OS: main, the tests and the sanitizer runs,
+      # with the flags of each exercise. --solutions-only runs the
+      # sanitizers on every solution, also where the exercise has them
+      # off. The "must fail as shipped" half runs in the
+      # exercise-invariant job.
       - name: Verify solutions (gcc)
-        shell: bash
-        run: |
-          find /tmp/solutions_plain -name '*.c' | sort | while read -r f; do
-            echo "::group::gcc $f"
-            gcc -Wall -Wextra -Werror -pedantic -std=c11 -Iinclude -o /tmp/test_bin "$f" && /tmp/test_bin
-            gcc -Wall -Wextra -Werror -pedantic -std=c11 -Iinclude -DTEST -o /tmp/test_bin "$f" && /tmp/test_bin
-            echo "::endgroup::"
-          done
+        run: python3 scripts/check_exercises.py --solutions-only --compiler gcc
 
       - name: Verify solutions (clang)
-        shell: bash
-        run: |
-          find /tmp/solutions_plain -name '*.c' | sort | while read -r f; do
-            echo "::group::clang $f"
-            clang -Wall -Wextra -Werror -pedantic -std=c11 -Iinclude -o /tmp/test_bin "$f" && /tmp/test_bin
-            clang -Wall -Wextra -Werror -pedantic -std=c11 -Iinclude -DTEST -o /tmp/test_bin "$f" && /tmp/test_bin
-            echo "::endgroup::"
-          done
-
-      - name: Verify solutions with sanitizers
-        shell: bash
-        run: |
-          find /tmp/solutions_plain -name '*.c' | sort | while read -r f; do
-            echo "::group::sanitizer $f"
-            gcc -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 -Iinclude -DTEST -g -o /tmp/test_bin "$f" && /tmp/test_bin
-            echo "::endgroup::"
-          done
+        run: python3 scripts/check_exercises.py --solutions-only --compiler clang
